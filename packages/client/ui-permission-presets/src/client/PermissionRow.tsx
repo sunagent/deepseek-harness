@@ -12,7 +12,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PermissionSettingsState } from './settings-store.ts'
 import type { PermissionSettingsKey } from './locales.ts'
-import { FULL_ACCESS_PRESET } from './presentation.ts'
+import { FULL_ACCESS_PRESET, knownPermissionLabel } from './presentation.ts'
 import css from './PermissionRow.module.css'
 
 /** Registration-side business face for the host-backed preference. */
@@ -58,7 +58,7 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
   if (state.status === 'unavailable') return null
   const selected = state.options.find(option => option.id === state.currentValue)
   const busy = state.status === 'loading' || state.status === 'saving' || confirmingFullAccess
-  const label = (selected?.id === FULL_ACCESS_PRESET ? t('permission.fullAccess') : selected?.label)
+  const label = (selected === undefined ? undefined : (knownPermissionLabel(selected.id, t) ?? selected.label))
     ?? (busy ? t('loading') : t('unavailable'))
   const description: string = state.error ?? t('description')
 
@@ -74,7 +74,7 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
           onClose={() => { setOpen(false) }}
           items={state.options.map(option => ({
             id: option.id,
-            label: option.id === FULL_ACCESS_PRESET ? t('permission.fullAccess') : option.label,
+            label: knownPermissionLabel(option.id, t) ?? option.label,
           }))}
           selectedId={state.currentValue}
           onSelect={(id) => {

@@ -31,7 +31,7 @@ import {
   accessEn, accessZh, en, zh,
 } from './locales.ts'
 import {
-  displayPresetName, FULL_ACCESS_PRESET,
+  displayPresetName, FULL_ACCESS_PRESET, knownPermissionLabel,
 } from './presentation.ts'
 import {
   PERMISSION_SETTINGS_NS, PermissionPresetSettingsController, refreshPermissionIfLoaded,
@@ -58,9 +58,7 @@ function optionsOf(value: PermissionSelect, t: (key: string) => string): SelectO
     .filter(option => option.value !== 'custom')
     .map(option => ({
       id: option.value,
-      label: option.value === FULL_ACCESS_PRESET
-        ? t('permission.fullAccess')
-        : displayPresetName(option.name),
+      label: knownPermissionLabel(option.value, t) ?? displayPresetName(option.name),
       ...(option.description !== undefined ? { detail: option.description } : {}),
       ...(option.value === value.currentValue ? { active: true } : {}),
       ...(option.value === FULL_ACCESS_PRESET
@@ -97,6 +95,8 @@ export function apply(ctx: ClientContext): void {
         'confirm.cancel': accessZh['confirm.cancel'],
         'confirm.enable': accessZh['confirm.enable'],
         'permission.fullAccess': accessZh['permission.fullAccess'],
+        'permission.readOnly': accessZh['permission.readOnly'],
+        'permission.workspaceWrite': accessZh['permission.workspaceWrite'],
       }),
       ctx.locale.register(ACCESS_NS, 'en', {
         'confirm.title': accessEn['confirm.title'],
@@ -105,6 +105,8 @@ export function apply(ctx: ClientContext): void {
         'confirm.cancel': accessEn['confirm.cancel'],
         'confirm.enable': accessEn['confirm.enable'],
         'permission.fullAccess': accessEn['permission.fullAccess'],
+        'permission.readOnly': accessEn['permission.readOnly'],
+        'permission.workspaceWrite': accessEn['permission.workspaceWrite'],
       }),
     ]
     return () => { for (const dispose of disposers) dispose() }

@@ -57,8 +57,18 @@ function displayName(name: string): string {
   return name.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
 }
 
+/** Locale-aware label for the three known permission machine values; other host-configured names pass through. */
+function knownPermissionLabel(value: string, t: ComposerBarProps['t']): string | undefined {
+  switch (value) {
+    case 'read-only': return t('permission.readOnly')
+    case 'workspace-write': return t('permission.workspaceWrite')
+    case FULL_ACCESS: return t('permission.fullAccess')
+    default: return undefined
+  }
+}
+
 function optionLabel(option: PermissionSelectValue['options'][number], t: ComposerBarProps['t']): string {
-  return option.value === FULL_ACCESS ? t('permission.fullAccess') : displayName(option.name)
+  return knownPermissionLabel(option.value, t) ?? displayName(option.name)
 }
 
 export interface PermissionSelectProps {
@@ -138,7 +148,11 @@ export function PermissionSelect({ value, locked, command, t }: PermissionSelect
           <button
             type="button"
             className={css.trigger}
-            aria-label={t('input.accessMode', { name: current === undefined ? displayName(currentValue) : optionLabel(current, t) })}
+            aria-label={t('input.accessMode', {
+              name: current === undefined
+                ? knownPermissionLabel(currentValue, t) ?? displayName(currentValue)
+                : optionLabel(current, t),
+            })}
             title={current?.description}
             disabled={locked || busy}
             onClick={() => { setOpen(!open) }}
@@ -146,7 +160,11 @@ export function PermissionSelect({ value, locked, command, t }: PermissionSelect
             {permissionGlyph(currentValue) !== undefined && (
               <span className={css.triggerIcon} aria-hidden>{permissionGlyph(currentValue)}</span>
             )}
-            <span className={css.triggerLabel}>{current === undefined ? displayName(currentValue) : optionLabel(current, t)}</span>
+            <span className={css.triggerLabel}>
+              {current === undefined
+                ? knownPermissionLabel(currentValue, t) ?? displayName(currentValue)
+                : optionLabel(current, t)}
+            </span>
             {/* Same glyph + open rotation as the sibling ModelSelect trigger. */}
             <span className={clsx(css.chevron, open && css.chevronOpen)} aria-hidden>
               <IconChevronDownOutline14 />

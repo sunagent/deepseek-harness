@@ -12,6 +12,8 @@ export const zh = {
   'confirm.cancel': '取消',
   'confirm.enable': '启用完全访问',
   'permission.fullAccess': '完全访问',
+  'permission.readOnly': '只读',
+  'permission.workspaceWrite': '工作区写入',
 } satisfies Record<string, string>
 
 /** The settings.permission namespace key union. */
@@ -29,6 +31,8 @@ export const en = {
   'confirm.cancel': 'Cancel',
   'confirm.enable': 'Enable Full access',
   'permission.fullAccess': 'Full access',
+  'permission.readOnly': 'Read Only',
+  'permission.workspaceWrite': 'Workspace Write',
 } satisfies Record<PermissionSettingsKey, string>
 
 /** Simplified Chinese dictionary for the current-session popup gate. */
@@ -39,6 +43,8 @@ export const accessZh = {
   'confirm.cancel': '取消',
   'confirm.enable': '启用完全访问',
   'permission.fullAccess': '完全访问',
+  'permission.readOnly': '只读',
+  'permission.workspaceWrite': '工作区写入',
 } satisfies Record<string, string>
 
 /** Current-session popup-gate key union. */
@@ -52,4 +58,6 @@ export const accessEn = {
   'confirm.cancel': 'Cancel',
   'confirm.enable': 'Enable Full access',
   'permission.fullAccess': 'Full access',
+  'permission.readOnly': 'Read Only',
+  'permission.workspaceWrite': 'Workspace Write',
 } satisfies Record<PermissionAccessKey, string>
