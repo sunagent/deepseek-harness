@@ -184,7 +184,7 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     const declare = dialog.getByRole('button', { name: '添加自定义提供方' })
     await expect.poll(async () => declare.isEnabled(), { timeout: 10_000 }).toBe(true)
     await declare.click()
-    await dialog.getByLabel('Provider ID').fill('acme-gateway')
+    await dialog.getByLabel('提供方 ID').fill('acme-gateway')
     await dialog.getByLabel('显示名称').fill('Acme Gateway')
     await dialog.getByLabel('API 地址').fill('https://gateway.acme.example/v1')
     // No reasoning effort on a provider card at all: effort is a per-model

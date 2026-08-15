@@ -160,8 +160,8 @@ describe('web e2e: settings modal and General preferences', () => {
 
     await dialog.getByRole('button', { name: 'Read Only' }).click()
     await page.getByRole('menuitem', { name: 'Full access' }).click()
-    const confirmation = page.getByRole('dialog', { name: '确认启用 Full access？' })
-    const enable = confirmation.getByRole('button', { name: '启用 Full access' })
+    const confirmation = page.getByRole('dialog', { name: '确认启用完全访问？' })
+    const enable = confirmation.getByRole('button', { name: '启用完全访问' })
     expect(await enable.isDisabled()).toBe(true)
     await confirmation.getByRole('checkbox').click()
     await enable.click()
