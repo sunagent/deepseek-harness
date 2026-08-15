@@ -12,7 +12,11 @@ export function displayPresetName(name: string): string {
 }
 
 /**
- * Render a permission preset under its product label.
+ * Data-layer permission preset label: title-cased conventional names, with
+ * the Full access product label for the risk-gated preset. This helper has
+ * no locale seat (settings-store runs label computation); render surfaces
+ * override the Full access label through their `permission.fullAccess`
+ * locale key so zh shows 完全访问 while en keeps `Full access`.
  * @param value - preset machine value.
  * @param name - host-supplied preset name.
  * @returns the Full access product label or the conventional display name.

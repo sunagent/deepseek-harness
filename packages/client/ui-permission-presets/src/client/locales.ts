@@ -11,6 +11,7 @@ export const zh = {
   'confirm.acknowledge': '我已了解风险，并愿意继续',
   'confirm.cancel': '取消',
   'confirm.enable': '启用完全访问',
+  'permission.fullAccess': '完全访问',
 } satisfies Record<string, string>
 
 /** The settings.permission namespace key union. */
@@ -27,6 +28,7 @@ export const en = {
   'confirm.acknowledge': 'I understand the risks and want to continue',
   'confirm.cancel': 'Cancel',
   'confirm.enable': 'Enable Full access',
+  'permission.fullAccess': 'Full access',
 } satisfies Record<PermissionSettingsKey, string>
 
 /** Simplified Chinese dictionary for the current-session popup gate. */
@@ -36,6 +38,7 @@ export const accessZh = {
   'confirm.acknowledge': '我已了解风险，并愿意继续',
   'confirm.cancel': '取消',
   'confirm.enable': '启用完全访问',
+  'permission.fullAccess': '完全访问',
 } satisfies Record<string, string>
 
 /** Current-session popup-gate key union. */
@@ -48,4 +51,5 @@ export const accessEn = {
   'confirm.acknowledge': 'I understand the risks and want to continue',
   'confirm.cancel': 'Cancel',
   'confirm.enable': 'Enable Full access',
+  'permission.fullAccess': 'Full access',
 } satisfies Record<PermissionAccessKey, string>

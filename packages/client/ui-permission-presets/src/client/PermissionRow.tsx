@@ -58,7 +58,7 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
   if (state.status === 'unavailable') return null
   const selected = state.options.find(option => option.id === state.currentValue)
   const busy = state.status === 'loading' || state.status === 'saving' || confirmingFullAccess
-  const label = selected?.label
+  const label = (selected?.id === FULL_ACCESS_PRESET ? t('permission.fullAccess') : selected?.label)
     ?? (busy ? t('loading') : t('unavailable'))
   const description: string = state.error ?? t('description')
 
@@ -72,7 +72,10 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
         <Menu
           open={open}
           onClose={() => { setOpen(false) }}
-          items={state.options.map(option => ({ id: option.id, label: option.label }))}
+          items={state.options.map(option => ({
+            id: option.id,
+            label: option.id === FULL_ACCESS_PRESET ? t('permission.fullAccess') : option.label,
+          }))}
           selectedId={state.currentValue}
           onSelect={(id) => {
             setOpen(false)

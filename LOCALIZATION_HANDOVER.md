@@ -22,6 +22,7 @@
    - 权限确认 `ui-permission-presets`：Full access→完全访问（zh 与 accessZh 两块，confirm.title/confirm.enable/confirm.description 全量同步）
    - 模型设置 `ui-settings-models`：customRoute Provider ID→提供方 ID（无引号键，需注意扫描覆盖）
    - Cordis 面板 `ui-cordis`：panel.trigger Cordis Plugin→Cordis 插件、panel.runningCount {count} running→运行中 {count}、新增 row.inspect（检查）
+- **Full access 权限标签全面汉化**（本次补充）：编辑器权限菜单（ui-conversation PermissionSelect）、/permission 弹层（ui-permission-presets optionsOf）与设置行（PermissionRow）的 `Full access` 标签均改为经 locale key `permission.fullAccess` 渲染（zh 完全访问 / en Full access）；settings-store 数据层标签由渲染层覆盖，popup 注册块同步新增该 key
    - 公共字典 `packages/client/locale/src/locales/zh.ts`：修正 round 1 遗留的 `'ok'` 键缩进
 4. **组件硬编码英文抽取**（全部完成）：
    - 轨迹视图 `TrajectoryTable.tsx` / `TrajectoryTimeline.tsx`：新增 105 个 key（`table.*` 约 100 个 + `timeline.*` 5 个），t 透传至全部子组件；覆盖标签页、状态、tooltip（总计/TTFT/解码）、折叠摘要、aria-label/title 等
@@ -92,7 +93,6 @@ await fs.writeFile(file, text)
 |---|---|
 | `ui-plan` PlanChip 字标 `Plan` | 代码注释：design literal，所有 locale 保持 |
 | `ui-plan` PlanModeControl 错误文案 `failed to exit plan mode` | 代码注释：error-surface 策略，错误面文案不本地化 |
-| `ui-permission-presets` presentation.ts / `ui-conversation` PermissionSelect 的 `Full access` 菜单标签 | 产品标签（product label），两种权限面统一使用 |
 | `web` AppRoot 启动页 `Loading plugins…` / `Failed to load plugins` | 启动壳自足原则：boot 完成前不得依赖 locale 系统（fail-loud） |
 | 轨迹视图 KIND 徽标（SYSTEM/USER/TOOL/ASSISTANT 等） | 代码标识符/事件种类名 |
 | `TTFT`、`JSON`、`tok/s`、`Token`、`Unix`、`Cmd/Ctrl+Enter`、`/plan`、`/compact` 等 | 技术缩写/命令名 |
