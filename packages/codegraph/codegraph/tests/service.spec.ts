@@ -96,7 +96,7 @@ run('CodeGraphService over the Python bridge', () => {
     const impact = await service.impact(SAMPLE, 'normalize_text')
     expect(impact.resolved).not.toBeNull()
     // find_tokens calls normalize_text in beta.py, so find_tokens is upstream
-    expect(impact.upstream.items).toContain('find_tokens')
+    expect(impact.directCallers.items).toContain('find_tokens')
     expect(impact.affectedCount).toBeGreaterThanOrEqual(1)
     expect(impact.affectedFiles.total).toBeGreaterThanOrEqual(1)
 

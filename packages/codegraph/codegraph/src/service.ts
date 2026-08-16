@@ -59,10 +59,9 @@ export type CodeGraphImpactList = {
 export type CodeGraphImpact = {
   readonly symbol: string
   readonly resolved: string | null
-  readonly upstream: CodeGraphImpactList
-  readonly downstream: CodeGraphImpactList
+  readonly directCallers: CodeGraphImpactList
+  readonly directCallees: CodeGraphImpactList
   readonly affectedFiles: CodeGraphImpactList
-  readonly affectedSymbols: CodeGraphImpactList
   readonly affectedCount: number
 }
 

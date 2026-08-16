@@ -442,13 +442,13 @@ class Bridge:
             thread.join(timeout=30)
 
     def _impact(self, rag: Any, symbol: str) -> dict:
-        """Blast-radius of changing one symbol: all upstream callers and
-        downstream callees (full-depth BFS) plus the affected files.
+        """Blast-radius of changing one symbol: direct (1-hop) callers and
+        callees with call sites, plus the full-depth affected-file summary.
 
-        Results are capped so a hot symbol cannot flood the model context:
-        upstream/downstream/affected_symbols each keep the first 50 entries
-        with an overflow marker, while affected_files is the compact summary
-        callers can reason about first.
+        The engine's full-depth BFS can return thousands of nodes for a hot
+        symbol (executeToolCalls -> 3000+); listing them is noise. Direct
+        neighbors are the actionable set (update these call sites), while the
+        totals give the scale of the full transitive blast radius.
         """
         symbol = symbol.strip()
         if not symbol:
@@ -459,14 +459,12 @@ class Bridge:
             return {
                 "symbol": symbol,
                 "resolved": None,
-                "upstream": {"items": [], "total": 0},
-                "downstream": {"items": [], "total": 0},
+                "directCallers": {"items": [], "total": 0},
+                "directCallees": {"items": [], "total": 0},
                 "affectedFiles": {"items": [], "total": 0},
-                "affectedSymbols": {"items": [], "total": 0},
                 "affectedCount": 0,
             }
         engine = rag.graph_engine
-        data = engine.impact(resolved)
 
         def _short(name: str) -> str:
             # Engine nodes are qualified (file.beta.normalize_text); the model
@@ -479,13 +477,20 @@ class Bridge:
                 return {"items": short, "total": len(short)}
             return {"items": short[:limit], "total": len(short), "truncated": True}
 
+        direct = {"callers": [], "callees": []}
+        try:
+            direct["callers"] = engine.callers(resolved, depth=1)
+            direct["callees"] = engine.callees(resolved, depth=1)
+        except Exception:  # noqa: BLE001 - engine internals; totals still report
+            pass
+
+        data = engine.impact(resolved)
         return {
-            "symbol": data["symbol"],
+            "symbol": data.get("symbol", resolved),
             "resolved": resolved,
-            "upstream": _cap(data.get("upstream", [])),
-            "downstream": _cap(data.get("downstream", [])),
+            "directCallers": _cap([c.symbol_name if getattr(c, "symbol_name", None) else str(c) for c in direct["callers"]]),
+            "directCallees": _cap([c.symbol_name if getattr(c, "symbol_name", None) else str(c) for c in direct["callees"]]),
             "affectedFiles": _cap(data.get("affected_files", [])),
-            "affectedSymbols": _cap(data.get("affected_symbols", [])),
             "affectedCount": data.get("affected_count", 0),
         }
 

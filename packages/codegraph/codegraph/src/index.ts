@@ -25,8 +25,9 @@ export { CodeGraphService } from './service.ts'
  * class, so the web GUI can poll index progress during first-time indexing.
  */
 export class CodeGraphStatusGateway extends TypertRemoteService {
-  static inject = ['codeGraph']
-
+  // No static inject: the codeGraph service is registered by the sibling
+  // apply body and read lazily via ctx.get, so mounting this plugin never
+  // blocks on it (the browser card must resolve even mid-boot).
   constructor(ctx: Context) {
     super(ctx, 'codeGraphStatus')
   }
@@ -35,7 +36,19 @@ export class CodeGraphStatusGateway extends TypertRemoteService {
   @Remote('status')
   async status(): Promise<CodeGraphIndexStatus> {
     const service = this.ctx.get('codeGraph') as CodeGraphService | undefined
-    if (service === undefined) throw new Error('codegraph service unavailable')
+    if (service === undefined) {
+      // The card reads this snapshot; report absence as data, not an error.
+      return {
+        initialized: false,
+        state: 'idle',
+        progress: { phase: 'idle', filesDone: 0, filesTotal: 0 },
+        stats: null,
+        lastIndexedAt: null,
+        lastError: null,
+        workspace: null,
+        indexDir: null,
+      }
+    }
     const workspace = service.currentWorkspace()
     if (workspace === null) {
       return {
@@ -135,6 +148,11 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => () => { void service.close() }, 'tool-codegraph: bridge teardown')
 
+  // Mount the status Remote as a plugin: the gateway must be INSTANTIATED
+  // (not merely defined) to register under 'codeGraphStatus', otherwise the
+  // browser card reports "bridge unavailable" (verified in the GUI).
+  ctx.plugin(CodeGraphStatusGateway)
+
   ctx.tools.register(defineTool({
     name: 'codegraph_search',
     description:
@@ -213,8 +231,8 @@ export function apply(ctx: Context, config: Config): void {
           const suffix = list.truncated === true ? ' ... and ' + String(list.total - list.items.length) + ' more' : ''
           lines.push(label + ' (' + String(list.total) + '): ' + list.items.join(', ') + suffix)
         }
-        renderList('Upstream callers', impact.upstream)
-        renderList('Downstream callees', impact.downstream)
+        renderList('Direct callers', impact.directCallers)
+        renderList('Direct callees', impact.directCallees)
         renderList('Affected files', impact.affectedFiles)
         return [{ type: 'text', text: lines.join('\n') }]
       },
