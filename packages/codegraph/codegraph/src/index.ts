@@ -10,7 +10,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { defaultDshHome } from '@deepseek-ai/dsh-home-paths'
@@ -56,7 +57,7 @@ export class CodeGraphStatusGateway extends TypertRemoteService {
         if (agent.id !== sessionId) continue
         const cwd = agent.session.header.cwd
         if (typeof cwd === 'string' && cwd !== '') {
-          return await this.withSessionWorkspace(await service.status(cwd), cwd)
+          return this.withSessionWorkspace(await service.status(cwd), cwd)
         }
         break
       }
@@ -73,7 +74,7 @@ export class CodeGraphStatusGateway extends TypertRemoteService {
       for (const agent of agents?.list() ?? []) {
         const cwd = agent.session.header.cwd
         if (typeof cwd === 'string' && cwd !== '') {
-          return await this.withSessionWorkspace(await service.status(cwd), cwd)
+          return this.withSessionWorkspace(await service.status(cwd), cwd)
         }
       }
       return this.idleSnapshot()
@@ -110,7 +111,7 @@ export class CodeGraphStatusGateway extends TypertRemoteService {
 export type { CodeGraphSearchHit, CodeGraphImpact, CodeGraphImpactList, CodeGraphBridgeConfig, CodeGraphIndexStatus } from './service.ts'
 
 export const name = 'tool-codegraph'
-export const inject = ['tools']
+export const inject = ['tools', 'systemPrompt']
 
 /** Deployment configuration for the codegraph bridge and tool. */
 export interface Config {
@@ -178,6 +179,117 @@ function renderStatus(status: CodeGraphIndexStatus): string {
 }
 
 /**
+ * Render the per-assembly system-prompt guidance line for one workspace.
+ * The model sees exactly this text every turn, so it knows the index is ready
+ * (or building with a text fallback) and routes structural queries to
+ * codegraph_search instead of grep. Empty text contributes nothing.
+ * @param status - the live index snapshot for the agent's workspace.
+ * @param workspace - the workspace the snapshot serves.
+ * @returns one or two guidance lines, or '' when nothing useful can be said.
+ */
+export function renderIndexGuidance(status: CodeGraphIndexStatus, workspace: string): string {
+  const scope = workspace
+  switch (status.state) {
+    case 'ready': {
+      const stats = status.stats
+      if (stats === null) return `CodeGraph index ready for ${scope}.`
+      return `CodeGraph index ready for ${scope} (${stats.files} files, ${stats.symbols} symbols, `
+        + `${stats.calls} calls). Symbol/semantic/relation queries (definitions, "who calls X") -> `
+        + 'codegraph_search; blast radius before editing a symbol -> codegraph_impact; plain '
+        + 'string/pattern matching -> grep.'
+    }
+    case 'indexing':
+      return `CodeGraph index building for ${scope} (${status.progress.filesDone}/${status.progress.filesTotal} files, `
+        + `phase ${status.progress.phase}) — codegraph_search auto-falls back to text search until ready.`
+    case 'error':
+      return `CodeGraph index failed for ${scope}: ${status.lastError ?? 'unknown error'}. `
+        + 'codegraph_search falls back to text search.'
+    default:
+      return `CodeGraph index not built yet for ${scope}; first search builds it — codegraph_search `
+        + 'auto-falls back to text search until ready.'
+  }
+}
+
+/** Escape one query into a ripgrep literal regex (text-fallback search). */
+function escapeRegex(query: string): string {
+  return query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Convert text-fallback grep matches into codegraph-shaped hits.
+ * @param matches - grep tool matches ({path, lineNumber, line}).
+ * @returns hits with no symbol/signature metadata and a neutral score.
+ */
+export function toTextFallbackHits(
+  matches: Array<{ path: string; lineNumber: number; line: string }>,
+): CodeGraphSearchHit[] {
+  return matches.map(match => ({
+    id: `text:${match.path}:${match.lineNumber}`,
+    symbolName: null,
+    qualifiedName: null,
+    filePath: match.path,
+    lineNumber: match.lineNumber,
+    score: 1,
+    signature: null,
+    docstring: null,
+    language: null,
+    snippet: match.line,
+  }))
+}
+
+/**
+ * Text-fallback search: while the semantic index is building, run the same
+ * query through the plain grep tool so a codegraph_search call always returns
+ * something usable. Never throws — a failed fallback returns no hits.
+ * @param ctx - registrant context (reads the tools service).
+ * @param exec - the executing search call, whose agent/scope the grep borrows.
+ * @param workspace - absolute workspace path to search.
+ * @param query - the model's original query.
+ * @param topK - maximum hits to return.
+ * @returns text matches shaped as codegraph hits (empty on any failure).
+ */
+export async function textFallbackSearch(
+  ctx: Context,
+  exec: ToolRunContext,
+  workspace: string,
+  query: string,
+  topK: number,
+): Promise<CodeGraphSearchHit[]> {
+  const tools = ctx.get('tools') as
+    | {
+      execute(input: {
+        callId: unknown
+        name: string
+        arguments: unknown
+        agent?: Agent
+        signal?: unknown
+      }): Promise<{ isError?: boolean; value?: unknown }>
+    }
+    | undefined
+  if (tools === undefined) return []
+  const pattern = escapeRegex(query.trim())
+  if (pattern === '') return []
+  try {
+    const result = await tools.execute({
+      callId: exec.callId,
+      name: 'grep',
+      arguments: { pattern, path: workspace },
+      ...exec.agent === undefined ? {} : { agent: exec.agent },
+      signal: exec.signal,
+    })
+    if (result.isError === true) return []
+    const matches = (result.value as { matches?: Array<{ path: string; lineNumber: number; line: string }> } | undefined)?.matches
+    if (matches === undefined) return []
+    return toTextFallbackHits(matches).slice(0, topK)
+  } catch {
+    return []
+  }
+}
+
+/** Messages that mean "the semantic index is not ready yet". */
+const NOT_READY = /not built|index building|not initialized/
+
+/**
  * Register the codeGraph service and the codegraph_search tool.
  * @param ctx - registrant context.
  * @param config - bridge deployment configuration.
@@ -197,15 +309,55 @@ export function apply(ctx: Context, config: Config): void {
   // browser card reports "bridge unavailable" (verified in the GUI).
   ctx.plugin(CodeGraphStatusGateway)
 
+  // Model-visible readiness: one guidance line in every system prompt tells
+  // the model the index is ready (or building with a text fallback), so
+  // structural queries actually route to codegraph_search instead of grep.
+  // The snapshot refreshes on a slow cadence and on demand below; the section
+  // text provider itself stays synchronous.
+  let guidance = ''
+  const refreshGuidance = async (): Promise<void> => {
+    const current = ctx.get('codeGraph') as CodeGraphService | undefined
+    if (current === undefined) return
+    let workspace = current.currentWorkspace()
+    if (workspace === null) {
+      const agents = ctx.get('agents') as
+        | { list(): Array<{ session: { header: { cwd?: string } } }> }
+        | undefined
+      workspace = agents?.list()
+        .find(agent => typeof agent.session.header.cwd === 'string' && agent.session.header.cwd !== '')
+        ?.session.header.cwd ?? null
+    }
+    if (workspace === null) {
+      guidance = ''
+      return
+    }
+    try {
+      guidance = renderIndexGuidance(await current.status(workspace), workspace)
+    } catch {
+      guidance = ''
+    }
+  }
+  void refreshGuidance()
+  ctx.effect(() => {
+    const id = setInterval(() => { void refreshGuidance() }, 30_000)
+    return () => { clearInterval(id) }
+  }, 'tool-codegraph: index guidance refresh')
+  ctx.systemPrompt.section({
+    name: 'codegraph:index',
+    order: 150,
+    text: () => guidance,
+  })
+
   ctx.tools.register(defineTool({
     name: 'codegraph_search',
     description:
       'Search the current workspace codebase by symbol, natural language, or call-graph relation. '
-      + 'Prefer it over grep for structural questions: where a behavior is implemented, who calls or is '
-      + 'called by a symbol, and what a change would affect (blast-radius analysis is codegraph_impact). '
+      + 'Use this for STRUCTURAL questions: where a behavior is implemented, who calls or is called by a '
+      + 'symbol, and what a change would affect (blast-radius analysis is codegraph_impact). Plain string '
+      + 'or pattern matching belongs to grep; this tool understands symbols, semantics, and relations. '
       + 'Returns ranked hits with file path, line number, symbol, signature, and a code snippet. '
-      + 'When the index is not ready yet, the call starts a background build and reports progress — do '
-      + 'not wait for it: continue with grep/glob and retry the search later. '
+      + 'While the index is building, the call auto-falls back to plain text matching and labels the '
+      + 'results as TEXT FALLBACK — it always returns something usable, and the first call starts the build. '
       + 'RELATION QUERIES: to find who calls a function, ask exactly "callers of symbol" or "who calls symbol" '
       + '(returns the actual callers, not the definition). To find what a function calls, ask "what does symbol call" '
       + 'or "callees of symbol". Before modifying a function, always query its callers first to avoid breaking call sites.',
@@ -217,13 +369,15 @@ export function apply(ctx: Context, config: Config): void {
     output: {
       schema: { type: 'json' },
       render: (args, value) => {
-        const payload = value as { hits?: unknown }
+        const payload = value as { hits?: unknown; fallback?: string }
         const hits = Array.isArray(payload.hits)
           ? payload.hits as unknown as CodeGraphSearchHit[]
           : []
         if (hits.length === 0) return [{ type: 'text', text: 'No matching code found.' }]
         const isRelation = /(?:who calls|callers? of|what does .* call|callees? of)/i.test(args.query)
-        const header = isRelation ? 'RELATION HITS (callers/callees):\n' : ''
+        const isFallback = payload.fallback === 'text'
+        const header = (isFallback ? 'TEXT FALLBACK (index building; semantic results follow):\n' : '')
+          + (isRelation ? 'RELATION HITS (callers/callees):\n' : '')
         return [{ type: 'text', text: header + hits.map(renderHit).join('\n\n') }]
       },
     },
@@ -240,23 +394,33 @@ export function apply(ctx: Context, config: Config): void {
       const activeFile = typeof args.activeFile === 'string' && args.activeFile !== ''
         ? join(workspace, args.activeFile)
         : undefined
-      const hits = await service.search(workspace, args.query, {
-        topK,
-        ...activeFile === undefined ? {} : { activeFile },
-      })
-      return { hits: hits.map(hit => ({ ...hit })) }
+      try {
+        const hits = await service.search(workspace, args.query, {
+          topK,
+          ...activeFile === undefined ? {} : { activeFile },
+        })
+        return { hits: hits.map(hit => ({ ...hit })) }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (NOT_READY.test(message)) {
+          // The index is building; still give the model usable results so the
+          // call never feels wasted, and label them as text fallback.
+          const fallbackHits = await textFallbackSearch(ctx, exec, workspace, args.query, topK)
+          return { hits: fallbackHits.map(hit => ({ ...hit })), fallback: 'text' }
+        }
+        throw error
+      }
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'codegraph_impact',
     description:
-      'Analyze the blast radius of changing one symbol: every upstream caller and downstream '
-      + 'callee (full-depth call graph) plus the affected files. Use this BEFORE modifying a '
-      + 'function, class, or exported symbol to see how many files and call sites the change '
-      + 'touches, so you can update all references instead of breaking callers. Complements '
-      + 'codegraph_search relation queries, which only return the direct 1-hop neighbors; '
-      + 'impact walks the complete call graph.',
+      'ALWAYS run this BEFORE modifying a function, class, or exported symbol: it analyzes the blast '
+      + 'radius of changing that symbol — every upstream caller and downstream callee (full-depth call '
+      + 'graph) plus the affected-file total — so you can update all references instead of breaking '
+      + 'callers. Complements codegraph_search relation queries, which only return the direct 1-hop '
+      + 'neighbors; impact walks the complete call graph.',
     parameters: {
       symbol: { type: 'string', required: true, description: 'Symbol name to analyze (bare name or dotted qualified name).' },
     },
@@ -302,9 +466,10 @@ export function apply(ctx: Context, config: Config): void {
     description:
       'Report the current codegraph index status: state (idle/indexing/ready/error), live '
       + 'progress of the first full build (files done / total), and coverage stats of the last '
-      + 'completed index (files, chunks, symbols). Use this when codegraph_search returns an '
-      + '"index building" error or when the user asks about index progress. First index is slow '
-      + '(several minutes on a large workspace); this tool makes that wait observable.',
+      + 'completed index (files, chunks, symbols, calls). Query this at any time to check whether '
+      + 'semantic search is ready; while building, codegraph_search itself falls back to text '
+      + 'search, so there is no need to poll before searching. First index is slow (several '
+      + 'minutes on a large workspace); this tool makes that wait observable.',
     parameters: {},
     output: {
       schema: { type: 'json' },
@@ -325,6 +490,7 @@ export function apply(ctx: Context, config: Config): void {
       const service = ctx.get('codeGraph') as CodeGraphService | undefined
       if (service === undefined) throw new Error('codegraph service unavailable')
       const status = await service.status(workspace)
+      void refreshGuidance()
       return { status: { ...status } }
     },
   }))
