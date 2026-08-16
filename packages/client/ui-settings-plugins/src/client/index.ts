@@ -70,7 +70,12 @@ export function apply(ctx: ClientContext): void {
   const bash = new BashCardController(ctx.settingsScope.bind({ namespace: SHELL_NS }))
   const agentLoop = new AgentLoopCardController(ctx.settingsScope.bind({ namespace: AGENT_LOOP_NS }))
   const webSearch = new WebSearchCardController(ctx.settingsScope.bind({ namespace: WEB_SEARCH_NS }), api)
-  const timer = ctx.get('timer') as { interval(callback: () => void, delay: number): () => void } | undefined
+  const timer = ctx.get('timer') as
+    | {
+      interval(callback: () => void, delay: number): () => void
+      timeout(callback: () => void, delay: number): () => void
+    }
+    | undefined
   if (timer === undefined) throw new Error('ui-settings-plugins: timer service is unavailable')
   // One controller per session: each session's index view drives its own
   // workspace (the host resolves the workspace from the session id).
