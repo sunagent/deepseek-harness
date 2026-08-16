@@ -64,8 +64,28 @@ def _install_engine_patches() -> bool:
     try:
         import codegraph_rag.indexer as _indexer
         _indexer._IGNORE_DIRS.update({"lib", "dist", "out", "coverage"})
+        # Test directories dominate early results for NL queries (verified in
+        # end-to-end runs); exclude them by default, opt back in via env.
+        import os as _os
+        if _os.environ.get("DSH_CODEGRAPH_INCLUDE_TESTS", "0") != "1":
+            _indexer._IGNORE_DIRS.update({"tests", "test", "__tests__", "__test__"})
         import codegraph_rag.search as _search
         _search.SearchEngine._get_dynamic_weights = _nl_aware_dynamic_weights
+        _original_search = _search.SearchEngine.search
+
+        def _normalized_search(self, query: str, **kwargs):
+            # camelCase/PascalCase words inside multi-word queries match poorly
+            # in BM25; split them into space-separated terms. A single
+            # identifier (executeToolCalls) stays untouched: splitting it
+            # degrades the exact-symbol path (verified in end-to-end runs).
+            import re as _re
+            if _re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", query.strip()):
+                return _original_search(self, query, **kwargs)
+            normalized = _re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", query)
+            normalized = _re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", normalized)
+            return _original_search(self, normalized, **kwargs)
+
+        _search.SearchEngine.search = _normalized_search
         return True
     except Exception as error:  # noqa: BLE001 - engine absent: keep the bridge loadable
         print(f"[codegraph bridge] engine patches not applied: {error}", file=sys.stderr)
