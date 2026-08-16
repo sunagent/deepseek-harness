@@ -35,6 +35,11 @@ def _to_dict(result: Any) -> dict:
 def _load_rag(workspace: str, index_dir: str, provider: str, model_name: str):
     from codegraph_rag.api import CodeGraphRAG
     from codegraph_rag.config import CodeGraphConfig
+    # The engine's hardcoded ignore list covers VCS/build dirs but not the
+    # TypeScript/tsc output dir; without this the index would mix compiled
+    # artifacts into every query. Patch the module-level set at load time.
+    import codegraph_rag.indexer as _indexer
+    _indexer._IGNORE_DIRS.update({"lib", "dist", "out", "coverage"})
 
     config = CodeGraphConfig(enabled=True)
     config.embedding.provider = None if provider == "none" else provider

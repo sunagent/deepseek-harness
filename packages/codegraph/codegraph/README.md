@@ -35,6 +35,17 @@ structured JSON value so the agent can reason about locations before reading.
 
 None; the tool introduces no request-prefix changes.
 
+## Measured characteristics (real workspace: packages/core, 213 files)
+
+| Mode | Index time | Symbol hit | NL query quality | Search latency |
+|---|---|---|---|---|
+| graph+BM25 (`none`) | 12 s | exact | keyword drift (sandbox-policy query missed) | ~0.1 s |
+| graph+BM25+vector (`local`) | 679 s (CPU) | exact | semantic hits: `approval ask` → `serviceAsk` method, `session projection` 0→hit, cross-language `ZodType` 0→hit | ~0.1 s |
+
+- Vector embeddings measurably rescue natural-language and cross-language queries that BM25 misses.
+- Embedding cost is the index-time bottleneck (1419 chunks + 491 code + 1419 doc vectors on CPU).
+- The bridge excludes `lib`/`dist` build output from indexing (the engine's hardcoded ignore list lacks them).
+
 ## Known Limitations and Deferred Work
 
 - Vector channel requires a local sentence-transformer model (or a Jina API
