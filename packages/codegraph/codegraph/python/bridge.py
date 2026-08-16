@@ -33,7 +33,7 @@ def _to_dict(result: Any) -> dict:
         "signature": result.signature,
         "docstring": result.docstring,
         "language": result.language,
-        "snippet": result.snippet,
+        "snippet": result.snippet or "",
     }
 
 
@@ -95,7 +95,7 @@ def _install_engine_patches() -> bool:
     """
     try:
         import codegraph_rag.indexer as _indexer
-        _indexer._IGNORE_DIRS.update({"lib", "dist", "out", "coverage"})
+        _indexer._IGNORE_DIRS.update({"lib", "dist", "out", "coverage", ".dist"})
         # Self-isolation: this package's own sources sit under packages/ and
         # would be indexed into the workspace, so queries for symbol names that
         # appear in the bridge's patch strings hit the bridge itself first
@@ -112,7 +112,7 @@ def _install_engine_patches() -> bool:
         import re as _relation_re
 
         _RELATION_CALLERS = _relation_re.compile(
-            r"(?:who\s+calls?|callers?\s+of|referenced\s+by)\s+([A-Za-z_][A-Za-z0-9_]*)",
+            r"(?:who\s+calls?|callers?\s+of|referenced\s+by)\s+`?([A-Za-z_][A-Za-z0-9_]*)`?",
             _relation_re.IGNORECASE,
         )
         _RELATION_CALLEES = _relation_re.compile(
@@ -282,6 +282,176 @@ _PROGRESS_PATCHED = _install_progress_patches()
 
 
 
+def _install_incremental_patch() -> bool:
+    """File-level incremental indexing: skip parse for files whose mtime/size
+    are unchanged since the last build (persisted snapshot), so a process
+    restart reuses the previous index instead of re-parsing every file. The
+    engine already caches vectors per content hash; this closes the parse gap.
+
+    The engine's CallGraph is memory-only and its calls have no table, so the
+    patch persists call edges in its own `bridge_calls` table and rebuilds the
+    indexer's `_last_symbols`/`_last_calls` from the database after every
+    build — a restart with unchanged files gets the FULL graph, not just the
+    delta. Coverage stats are read live from the database.
+    """
+    try:
+        import codegraph_rag.indexer as _indexer
+        import json as _json
+        import os as _os
+        import pathlib as _pathlib
+
+        def _incremental_index_workspace(self, workspace_root=None):
+            root = _pathlib.Path(workspace_root or self._config.index.workspace_root or ".")
+            if not root.is_absolute():
+                root = _pathlib.Path.cwd() / root
+            persist = _pathlib.Path(self._config.storage.persist_directory)
+            meta_path = persist / "file-snapshot.json"
+            snapshot = {}
+            if meta_path.exists():
+                try:
+                    snapshot = _json.loads(meta_path.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001 - corrupted snapshot: full rebuild
+                    snapshot = {}
+
+            source_files = self._discover_files(root)
+            removed_files = self._remove_stale_indexed_files(root, source_files)
+
+            conn = self._storage._conn  # noqa: SLF001 - engine-internal live connection
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS bridge_calls ("
+                "caller TEXT NOT NULL, callee TEXT NOT NULL, call_site TEXT NOT NULL, "
+                "call_type TEXT NOT NULL, context TEXT, condition TEXT, "
+                "in_loop INTEGER NOT NULL DEFAULT 0, file_path TEXT NOT NULL, "
+                "PRIMARY KEY (caller, callee, call_site))"
+            )
+
+            next_snapshot = {}
+            changed_files = []
+            for file_path in source_files:
+                key = str(file_path)
+                try:
+                    st = _os.stat(file_path)
+                    sig = [st.st_mtime_ns, st.st_size]
+                except OSError:
+                    sig = None
+                next_snapshot[key] = sig
+                if snapshot.get(key) != sig:
+                    changed_files.append(file_path)
+
+            for file_path in changed_files:
+                try:
+                    _chunks, _symbols, calls = self._index_file(file_path)
+                except Exception as error:  # noqa: BLE001 - one bad file never stops the build
+                    _indexer.logger.error(f"Failed to index {file_path}: {error}")
+                    continue
+                abs_path = str(file_path)
+                conn.execute("DELETE FROM bridge_calls WHERE file_path = ?", (abs_path,))
+                for call in calls:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO bridge_calls "
+                        "(caller, callee, call_site, call_type, context, condition, in_loop, file_path) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (call.caller, call.callee, call.call_site, call.call_type.value,
+                         call.context, call.condition, 1 if call.in_loop else 0, abs_path),
+                    )
+            if changed_files:
+                # Make the edges durable for other connections (the engine
+                # connection runs WAL without autocommit).
+                conn.commit()
+            if changed_files:
+                self.embed_files_incremental(changed_files)
+
+            # Drop edges for files the workspace no longer contains (the engine
+            # reports only a stale count, so reconcile from the live table).
+            try:
+                alive = {str(f).casefold() for f in source_files}
+                known = [r[0] for r in conn.execute("SELECT DISTINCT file_path FROM bridge_calls")]
+                for stale in known:
+                    if stale.casefold() not in alive:
+                        conn.execute("DELETE FROM bridge_calls WHERE file_path = ?", (stale,))
+                conn.commit()
+            except Exception:  # noqa: BLE001 - edge cleanup is best-effort
+                pass
+
+            # Rebuild the in-memory CallGraph inputs from the database so a
+            # restart with unchanged files still gets the FULL graph.
+            try:
+                from codegraph_rag.models import CallEdge, CallType, SymbolIndex, SymbolType
+
+                def _symbol_type(value: str):
+                    try:
+                        return SymbolType(value)
+                    except ValueError:
+                        return SymbolType.FUNCTION
+
+                def _call_type(value: str):
+                    try:
+                        return CallType(value)
+                    except ValueError:
+                        return CallType.DIRECT
+
+                self._last_symbols = [
+                    SymbolIndex(name=r[0], qualified_name=r[1], symbol_type=_symbol_type(r[2]),
+                                file_path=r[3], line_number=r[4] or 0, signature=r[5], return_type=r[6])
+                    for r in conn.execute(
+                        "SELECT name, qualified_name, symbol_type, file_path, line_number, signature, return_type FROM symbols"
+                    )
+                ]
+                self._last_calls = [
+                    CallEdge(caller=r[0], callee=r[1], call_site=r[2], call_type=_call_type(r[3]),
+                             context=r[4], condition=r[5], in_loop=bool(r[6]))
+                    for r in conn.execute(
+                        "SELECT caller, callee, call_site, call_type, context, condition, in_loop FROM bridge_calls"
+                    )
+                ]
+            except Exception as error:  # noqa: BLE001 - graph degrades, never crashes the build
+                _indexer.logger.error(f"CallGraph rebuild from database failed: {error}")
+                self._last_symbols = []
+                self._last_calls = []
+
+            # Real coverage from the live database (vectors included; the vec0
+            # tables count on the engine's already-loaded extension connection).
+            counts = {"chunks": 0, "symbols": 0, "calls": 0, "code": 0, "doc": 0}
+            try:
+                counts["chunks"] = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+                counts["symbols"] = conn.execute("SELECT COUNT(*) FROM symbols").fetchone()[0]
+                counts["calls"] = conn.execute("SELECT COUNT(*) FROM bridge_calls").fetchone()[0]
+                try:
+                    counts["code"] = conn.execute("SELECT COUNT(*) FROM chunk_embeddings").fetchone()[0]
+                    counts["doc"] = conn.execute("SELECT COUNT(*) FROM chunk_doc_embeddings").fetchone()[0]
+                except Exception:  # noqa: BLE001 - vec0 unavailable: fall back to the cache ledger
+                    counts["code"] = conn.execute("SELECT COUNT(*) FROM chunk_embedding_cache").fetchone()[0]
+                    counts["doc"] = counts["code"]
+            except Exception:  # noqa: BLE001 - stats degrade to deltas, never crash the build
+                pass
+
+            try:
+                tmp = meta_path.with_suffix(".json.tmp")
+                tmp.write_text(_json.dumps(next_snapshot), encoding="utf-8")
+                tmp.replace(meta_path)
+            except Exception:  # noqa: BLE001 - snapshot loss only costs a rebuild
+                pass
+
+            return {
+                "files": len(source_files),
+                "chunks": counts["chunks"],
+                "symbols": counts["symbols"],
+                "calls": counts["calls"],
+                "code_embeddings": counts["code"],
+                "doc_embeddings": counts["doc"],
+                "removed_files": removed_files,
+            }
+
+        _indexer.CodeGraphIndexer.index_workspace = _incremental_index_workspace
+        return True
+    except Exception as error:  # noqa: BLE001 - engine absent: keep the bridge loadable
+        print(f"[codegraph bridge] incremental patch not applied: {error}", file=sys.stderr)
+        return False
+
+
+_INC_PATCHED = _install_incremental_patch()
+
+
 def _load_rag(workspace: str, index_dir: str, provider: str, model_name: str):
     from codegraph_rag.api import CodeGraphRAG
     from codegraph_rag.config import CodeGraphConfig
@@ -303,6 +473,10 @@ class Bridge:
         self._index_thread: threading.Thread | None = None
         self._workspace: str | None = None
         self._index_dir: str | None = None
+        self._embedding_provider: str | None = None
+        self._embedding_model: str | None = None
+        self._reindex_count = 0
+        self._last_reindexed_at: float | None = None
 
     def dispatch(self, method: str, params: dict) -> Any:
         with self._lock:
@@ -329,6 +503,10 @@ class Bridge:
                 )
                 self._workspace = params["workspace"]
                 self._index_dir = params["indexDir"]
+                self._embedding_provider = params.get("provider", "none")
+                self._embedding_model = params.get("modelName", "jinaai/jina-embeddings-v2-base-code")
+                self._reindex_count = 0
+                self._last_reindexed_at = None
                 return {"ok": True}
             rag = self._rag
             if rag is None:
@@ -337,6 +515,15 @@ class Bridge:
                 self._start_index(rag)
                 return {"started": True}
             if method == "status":
+                # Ambient warm-start: any status read (card poll, tool call)
+                # kicks off the first build, so a cold index cannot strand a
+                # search behind a trigger nobody knows about. The state flips
+                # to "indexing" synchronously, so the very first status read
+                # already reports the build running.
+                with _PROGRESS_LOCK:
+                    cold = _INDEX_STATE == "idle" and self._rag is not None
+                if cold:
+                    self._start_index(rag)
                 return self._status()
             if method == "search":
                 self._require_ready()
@@ -350,7 +537,10 @@ class Bridge:
                 return [_to_dict(r) for r in results]
             if method == "reindex":
                 self._require_ready()
-                return rag.reindex_file(params["file"])
+                result = rag.reindex_file(params["file"])
+                self._reindex_count += 1
+                self._last_reindexed_at = time.time()
+                return result
             if method == "impact":
                 self._require_ready()
                 return self._impact(rag, params.get("symbol", ""))
@@ -402,15 +592,30 @@ class Bridge:
                 "filesDone": _PROGRESS["files_done"],
                 "filesTotal": _PROGRESS["files_total"],
             }
+            stats = _LAST_STATS
+            if stats is not None:
+                stats = {
+                    "files": stats["files"],
+                    "chunks": stats["chunks"],
+                    "symbols": stats["symbols"],
+                    "calls": stats["calls"],
+                    "codeEmbeddings": stats.get("code_embeddings", 0),
+                    "docEmbeddings": stats.get("doc_embeddings", 0),
+                }
             return {
                 "initialized": self._rag is not None,
                 "state": _INDEX_STATE,
                 "progress": progress,
-                "stats": _LAST_STATS,
+                "stats": stats,
                 "lastIndexedAt": _LAST_INDEXED_AT,
                 "lastError": _INDEX_ERROR,
                 "workspace": self._workspace,
                 "indexDir": self._index_dir,
+                "embeddingProvider": self._embedding_provider,
+                "modelName": self._embedding_model,
+                "reindexCount": self._reindex_count,
+                "lastReindexedAt": self._last_reindexed_at,
+                "alive": self._rag is not None,
             }
 
     def _require_ready(self) -> None:

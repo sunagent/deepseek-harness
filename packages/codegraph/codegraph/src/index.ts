@@ -12,7 +12,7 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { defaultDshHome } from '@deepseek-ai/dsh-home-paths'
 import { CodeGraphService, type CodeGraphImpact, type CodeGraphImpactList, type CodeGraphIndexStatus, type CodeGraphSearchHit } from './service.ts'
 
@@ -37,32 +37,47 @@ export class CodeGraphStatusGateway extends TypertRemoteService {
   async status(): Promise<CodeGraphIndexStatus> {
     const service = this.ctx.get('codeGraph') as CodeGraphService | undefined
     if (service === undefined) {
-      // The card reads this snapshot; report absence as data, not an error.
-      return {
-        initialized: false,
-        state: 'idle',
-        progress: { phase: 'idle', filesDone: 0, filesTotal: 0 },
-        stats: null,
-        lastIndexedAt: null,
-        lastError: null,
-        workspace: null,
-        indexDir: null,
-      }
+      // The view reads this snapshot; report absence as data, not an error.
+      return this.idleSnapshot()
     }
     const workspace = service.currentWorkspace()
     if (workspace === null) {
-      return {
-        initialized: false,
-        state: 'idle',
-        progress: { phase: 'idle', filesDone: 0, filesTotal: 0 },
-        stats: null,
-        lastIndexedAt: null,
-        lastError: null,
-        workspace: null,
-        indexDir: null,
+      // Cold process: no tool call has initialized the bridge yet. Adopt the
+      // first live agent's session cwd so the bridge spawns and the ambient
+      // warm-start (a status read kicks off the first build) actually fires —
+      // otherwise the index view would sit on "no index" forever after a
+      // restart.
+      const agents = this.ctx.get('agents') as
+        | { list(): Array<{ session: { header: { cwd?: string } } }> }
+        | undefined
+      for (const agent of agents?.list() ?? []) {
+        const cwd = agent.session.header.cwd
+        if (typeof cwd === 'string' && cwd !== '') {
+          return await service.status(cwd)
+        }
       }
+      return this.idleSnapshot()
     }
     return await service.status(workspace)
+  }
+
+  /** Bridge-less snapshot: no engine, no stats, no configuration yet. */
+  private idleSnapshot(): CodeGraphIndexStatus {
+    return {
+      initialized: false,
+      state: 'idle',
+      progress: { phase: 'idle', filesDone: 0, filesTotal: 0 },
+      stats: null,
+      lastIndexedAt: null,
+      lastError: null,
+      workspace: null,
+      indexDir: null,
+      embeddingProvider: null,
+      modelName: null,
+      reindexCount: 0,
+      lastReindexedAt: null,
+      alive: false,
+    }
   }
 }
 
@@ -120,7 +135,10 @@ function renderStatus(status: CodeGraphIndexStatus): string {
       const stats = status.stats
       lines.push('Index ready.')
       if (stats !== null) {
-        lines.push(`Covers ${stats.files} files, ${stats.chunks} chunks, ${stats.symbols} symbols.`)
+        const vectors = stats.codeEmbeddings !== undefined || stats.docEmbeddings !== undefined
+          ? `, ${stats.codeEmbeddings ?? 0} code + ${stats.docEmbeddings ?? 0} doc vectors`
+          : ''
+        lines.push(`Covers ${stats.files} files, ${stats.chunks} chunks, ${stats.symbols} symbols${vectors}.`)
       }
       break
     }
@@ -157,15 +175,16 @@ export function apply(ctx: Context, config: Config): void {
     name: 'codegraph_search',
     description:
       'Search the current workspace codebase by symbol, natural language, or call-graph relation. '
-      + 'Combines symbol/call-graph structure with BM25 text retrieval (and local embeddings when configured). '
-      + 'Use it to locate function/class definitions or answer "where is the code that does X" questions '
-      + 'that plain grep cannot answer semantically. Returns ranked hits with file path, line number, symbol, '
-      + 'signature, and a code snippet. '
-      + 'RELATION QUERIES: to find who calls a function, ask exactly "callers of `symbol`" or "who calls `symbol`" '
-      + '(returns the actual callers, not the definition). To find what a function calls, ask "what does `symbol` call" '
-      + 'or "callees of `symbol`". Before modifying a function, always query its callers first to avoid breaking call sites.',
+      + 'Prefer it over grep for structural questions: where a behavior is implemented, who calls or is '
+      + 'called by a symbol, and what a change would affect (blast-radius analysis is codegraph_impact). '
+      + 'Returns ranked hits with file path, line number, symbol, signature, and a code snippet. '
+      + 'When the index is not ready yet, the call starts a background build and reports progress — do '
+      + 'not wait for it: continue with grep/glob and retry the search later. '
+      + 'RELATION QUERIES: to find who calls a function, ask exactly "callers of symbol" or "who calls symbol" '
+      + '(returns the actual callers, not the definition). To find what a function calls, ask "what does symbol call" '
+      + 'or "callees of symbol". Before modifying a function, always query its callers first to avoid breaking call sites.',
     parameters: {
-      query: { type: 'string', required: true, description: 'Symbol name, natural-language description, code fragment, or a relation phrase like "callers of `symbol`" / "who calls `symbol`" / "what does `symbol` call".' },
+      query: { type: 'string', required: true, description: 'Symbol name, natural-language description, code fragment, or a relation phrase like "callers of symbol" / "who calls symbol" / "what does symbol call".' },
       topK: { type: 'number', description: 'Maximum hits to return (default 10, max 50).' },
       activeFile: { type: 'string', description: 'Relative path of the file currently being edited, to bias results toward it.' },
     },
@@ -233,7 +252,8 @@ export function apply(ctx: Context, config: Config): void {
         }
         renderList('Direct callers', impact.directCallers)
         renderList('Direct callees', impact.directCallees)
-        renderList('Affected files', impact.affectedFiles)
+        // The full-depth affected-file list is not actionable (hundreds of
+        // paths); the first line already reports the total across files.
         return [{ type: 'text', text: lines.join('\n') }]
       },
     },
@@ -282,4 +302,33 @@ export function apply(ctx: Context, config: Config): void {
       return { status: { ...status } }
     },
   }))
+
+  // Dynamic incremental refresh: a successful model edit re-indexes the
+  // touched file so search results track the working tree without a full
+  // rebuild. Fire-and-forget — the bridge serializes the request and refuses
+  // it while the index is not ready (idle or building), which is expected and
+  // silent, not a failure worth logging.
+  ctx.on('tools/result', (exec, result) => {
+    if (exec.agent === undefined || result.isError) return
+    const args = exec.arguments as Record<string, unknown> | null | undefined
+    if (typeof args !== 'object' || args === null) return
+    let path: unknown
+    if (exec.name === 'edit' || exec.name === 'write') path = args.file_path
+    else if (exec.name === 'str_replace_editor' && typeof args.path === 'string'
+      && (args.command === 'str_replace' || args.command === 'insert' || args.command === 'create')) {
+      path = args.path
+    }
+    if (typeof path !== 'string' || path === '') return
+    const workspace = exec.agent.session.header.cwd
+    if (typeof workspace !== 'string' || workspace === '') return
+    const abs = isAbsolute(path) ? path : join(workspace, path)
+    if (abs !== workspace && !abs.startsWith(workspace + sep)) return
+    const rel = relative(workspace, abs)
+    void service.reindex(workspace, rel).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/not built|index building/.test(message)) {
+        ctx.logger.warn(`codegraph reindex failed for ${rel}: ${message}`)
+      }
+    })
+  })
 }

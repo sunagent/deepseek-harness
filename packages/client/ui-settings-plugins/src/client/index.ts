@@ -20,8 +20,12 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: the ctx.remote Context merge and the forwarded-event key face.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+// Type-only: the conversation SlotMap merge (the session-header utilities
+// entry the codegraph chip registers into). Cross-plugin collaboration goes
+// through the slot system, never a value import (client bundle purity gate).
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { AgentLoopCard } from './AgentLoopCard.tsx'
-import { CodeGraphCard } from './CodeGraphCard.tsx'
+import { CodeGraphIndexView } from './CodeGraphIndexView.tsx'
 import { BashCard } from './BashCard.tsx'
 import { ConfigurablePluginsTab } from './ConfigurablePluginsTab.tsx'
 import type { ConfigurablePluginsTabInjected } from './ConfigurablePluginsTab.tsx'
@@ -52,7 +56,7 @@ export type { CodeGraphCardFace, CodeGraphCardState } from './codegraph-card-con
 const NS = 'settings.plugins'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'connection', 'remote', 'settingsScope']
+export const inject = ['slots', 'locale', 'connection', 'remote', 'settingsScope', 'timer', 'remote.codeGraphStatus']
 
 /**
  * Mount the plugin configuration section and the cards this package ships.
@@ -66,7 +70,8 @@ export function apply(ctx: ClientContext): void {
   const bash = new BashCardController(ctx.settingsScope.bind({ namespace: SHELL_NS }))
   const agentLoop = new AgentLoopCardController(ctx.settingsScope.bind({ namespace: AGENT_LOOP_NS }))
   const webSearch = new WebSearchCardController(ctx.settingsScope.bind({ namespace: WEB_SEARCH_NS }), api)
-  const codeGraph = new CodeGraphCardController(ctx.remote)
+  const codeGraph = new CodeGraphCardController(ctx, ctx.remote)
+  ctx.effect(() => () => { codeGraph.dispose() }, 'ui-settings-plugins: codegraph polling')
 
   // The credential a card reports is not part of any settings section, so its
   // scope publishes nothing when one is written. This is the only signal that
@@ -159,12 +164,16 @@ export function apply(ctx: ClientContext): void {
       locale: NS,
       inject: () => webSearch.inject(),
     }, WebSearchCard)
-    yield ctx.slots.register({
-      name: 'settings.plugin.item',
-      id: 'codegraph',
-      order: 30,
-      locale: NS,
-      inject: (): CodeGraphCardFace => codeGraph.inject(),
-    }, CodeGraphCard)
   })
+
+  // The codegraph index status is a per-session readout: a dedicated view tab
+  // (beside chat/trajectory) shows the full index state.
+  ctx.slots.inject('conversation.view', () => ctx.slots.register({
+    name: 'conversation.view',
+    id: 'codegraph-index',
+    order: 20,
+    locale: NS,
+    label: () => t('view.index'),
+    inject: (): CodeGraphCardFace => codeGraph.inject(),
+  }, CodeGraphIndexView))
 }

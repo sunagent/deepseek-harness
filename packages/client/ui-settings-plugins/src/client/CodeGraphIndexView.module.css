@@ -1,43 +1,27 @@
-/* CodeGraph index status card: read-only, no form chrome. */
+/* CodeGraph index view: full status panel for the conversation view ring. */
 
-.card {
-  list-style: none;
+.view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 12px;
   background: var(--dsw-alias-bg-layer-3);
-  transition: border-color .16s;
-}
-
-.card:hover {
-  border-color: var(--dsw-alias-label-dimmed);
 }
 
 .header {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px 16px;
 }
 
-.headText {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.name {
-  font-size: 15px;
+.heading {
+  margin: 0;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
   color: var(--dsw-alias-label-primary);
-}
-
-.description {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-tertiary);
 }
 
 .badge {
@@ -65,10 +49,15 @@
   color: var(--dsw-alias-label-error);
 }
 
+.badge[data-phase="idle"] {
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-tertiary);
+}
+
 .body {
-  border-top: 1px solid var(--dsw-alias-border-l2);
-  margin: 0 16px;
-  padding: 12px 0 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .line {
@@ -83,7 +72,6 @@
   border-radius: 999px;
   background: var(--dsw-alias-border-l2);
   overflow: hidden;
-  margin-bottom: 8px;
 }
 
 .progressFill {
@@ -95,7 +83,8 @@
 
 .stats {
   display: flex;
-  gap: 20px;
+  gap: 24px;
+  flex-wrap: wrap;
 }
 
 .stat {
@@ -116,4 +105,32 @@
   line-height: 1.4;
   color: var(--dsw-alias-label-primary);
   font-variant-numeric: tabular-nums;
+}
+
+.meta {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metaRow {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.metaRow dt {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.metaRow dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-secondary);
 }

@@ -14,6 +14,10 @@ export type PluginsSettingsLocaleKey =
   | 'codeGraphTitle' | 'codeGraphDescription' | 'codeGraphIndexing' | 'codeGraphReady'
   | 'codeGraphError' | 'codeGraphLoading' | 'codeGraphUnavailable' | 'codeGraphProgress'
   | 'codeGraphFiles' | 'codeGraphChunks' | 'codeGraphSymbols' | 'codeGraphIdle' | 'codeGraphFailed'
+  | 'view.index' | 'codeGraphCalls' | 'codeGraphLastBuilt' | 'codeGraphIndexDir' | 'codeGraphWorkspace'
+  | 'codeGraphPhaseDiscover' | 'codeGraphPhaseParse' | 'codeGraphPhaseEmbed' | 'codeGraphPhaseDone'
+  | 'codeGraphVectors' | 'codeGraphEngine' | 'codeGraphEngineRunning' | 'codeGraphEngineDown'
+  | 'codeGraphEmbedding' | 'codeGraphEmbeddingOff' | 'codeGraphReindexCount' | 'codeGraphNotBuilt'
 
 /** English copy. */
 export const en: Record<PluginsSettingsLocaleKey, string> = {
@@ -67,6 +71,23 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   codeGraphSymbols: 'Symbols',
   codeGraphIdle: 'No index yet; the first search builds it automatically.',
   codeGraphFailed: 'The last index build failed.',
+  'view.index': 'Index',
+  codeGraphCalls: 'Calls',
+  codeGraphLastBuilt: 'Last built',
+  codeGraphIndexDir: 'Index directory',
+  codeGraphWorkspace: 'Workspace',
+  codeGraphPhaseDiscover: 'Scanning files',
+  codeGraphPhaseParse: 'Parsing code',
+  codeGraphPhaseEmbed: 'Generating vectors',
+  codeGraphPhaseDone: 'Done',
+  codeGraphVectors: 'Vectors',
+  codeGraphEngine: 'Engine',
+  codeGraphEngineRunning: 'Running',
+  codeGraphEngineDown: 'Unavailable',
+  codeGraphEmbedding: 'Embedding',
+  codeGraphEmbeddingOff: 'Off (graph + BM25 only)',
+  codeGraphReindexCount: 'Incremental rebuilds',
+  codeGraphNotBuilt: 'Not built',
 }
 
 /** Simplified Chinese copy. */
@@ -121,4 +142,21 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   codeGraphSymbols: '符号',
   codeGraphIdle: '尚未建立索引；首次搜索会自动构建。',
   codeGraphFailed: '最近一次索引构建失败。',
+  'view.index': '索引',
+  codeGraphCalls: '调用',
+  codeGraphLastBuilt: '上次构建',
+  codeGraphIndexDir: '索引目录',
+  codeGraphWorkspace: '工作区',
+  codeGraphPhaseDiscover: '扫描文件',
+  codeGraphPhaseParse: '解析代码',
+  codeGraphPhaseEmbed: '生成向量',
+  codeGraphPhaseDone: '完成',
+  codeGraphVectors: '向量',
+  codeGraphEngine: '引擎',
+  codeGraphEngineRunning: '运行中',
+  codeGraphEngineDown: '不可用',
+  codeGraphEmbedding: '向量化',
+  codeGraphEmbeddingOff: '未启用(仅图 + BM25)',
+  codeGraphReindexCount: '本次增量重建',
+  codeGraphNotBuilt: '未建',
 }

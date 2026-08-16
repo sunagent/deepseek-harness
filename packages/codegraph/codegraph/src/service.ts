@@ -37,7 +37,7 @@ export type CodeGraphIndexStatus = {
   /** Progress of the current or last index build. */
   readonly progress: CodeGraphIndexProgress
   /** Stats of the last completed build, or null before the first build. */
-  readonly stats: { readonly files: number; readonly chunks: number; readonly symbols: number; readonly calls: number } | null
+  readonly stats: CodeGraphIndexStats | null
   /** Epoch seconds of the last completed build, or null. */
   readonly lastIndexedAt: number | null
   /** Message of the last failed build, or null. */
@@ -46,6 +46,28 @@ export type CodeGraphIndexStatus = {
   readonly workspace: string | null
   /** Persist directory of the current index, or null. */
   readonly indexDir: string | null
+  /** Embedding provider the bridge was initialized with, or null. */
+  readonly embeddingProvider: string | null
+  /** Embedding model the bridge was initialized with, or null. */
+  readonly modelName: string | null
+  /** Number of single-file incremental rebuilds in this bridge session. */
+  readonly reindexCount: number
+  /** Epoch seconds of the last incremental rebuild, or null. */
+  readonly lastReindexedAt: number | null
+  /** Whether the bridge process is alive and answering. */
+  readonly alive: boolean
+}
+
+/** Coverage stats of the last completed index build. */
+export type CodeGraphIndexStats = {
+  readonly files: number
+  readonly chunks: number
+  readonly symbols: number
+  readonly calls: number
+  /** Stored code vectors; absent when the engine reported none. */
+  readonly codeEmbeddings?: number
+  /** Stored documentation vectors; absent when the engine reported none. */
+  readonly docEmbeddings?: number
 }
 
 /** One capped list inside an impact report: first items plus the total. */
