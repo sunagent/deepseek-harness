@@ -34,7 +34,19 @@ function requireAgent(exec: ToolExecution): Agent {
 /** Register the Cordis tools and explicit `@pluginId` context injection. */
 export function apply(ctx: Context): void {
   ctx.systemPrompt.section({ name: 'tool:cordis', order: 115, text: CORDIS_SYSTEM_PROMPT })
+  // Inspect providers live in a process-global registry (one id per platform).
+  // A second cordis-family standing mount — e.g. a user-authored copy of this
+  // preset — must reuse the first mount's HOST providers instead of colliding
+  // on a duplicate id: the queries are agent-scoped, so the shared
+  // registration serves both. Client-manifest rows share the same ids but a
+  // different platform; they must never suppress the host registration.
+  const present = new Set(
+    ctx.cordisInspect.list()
+      .filter(entry => entry.platform === 'host')
+      .map(entry => entry.id),
+  )
   for (const provider of hostInspectProviders(ctx)) {
+    if (present.has(provider.manifest.id)) continue
     ctx.effect(() => ctx.cordisInspect.register(provider), `tool-cordis: inspect ${provider.manifest.id}`)
   }
 
