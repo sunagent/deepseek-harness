@@ -635,7 +635,11 @@ class WorkspaceEngine:
             return {
                 "initialized": self.rag is not None,
                 "state": self.state,
-                "progress": progress,
+                "progress": {
+                    "phase": progress["phase"],
+                    "filesDone": progress["files_done"],
+                    "filesTotal": progress["files_total"],
+                },
                 "stats": stats,
                 "lastIndexedAt": self.last_indexed_at,
                 "lastError": self.last_error,

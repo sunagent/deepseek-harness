@@ -182,6 +182,9 @@ export class CodeGraphService extends Service {
     })
     child.on('exit', (code, signal) => {
       this.handle.child = null
+      // The bridge's engines died with the child; a later respawn starts with
+      // an empty engine table, so every workspace must be re-initialized.
+      this.initedWorkspaces.clear()
       const reason = `codegraph bridge exited (code=${code} signal=${signal ?? 'none'})`
       for (const pending of this.pending.values()) pending.reject(new Error(reason))
       this.pending.clear()
