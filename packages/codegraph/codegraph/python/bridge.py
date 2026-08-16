@@ -26,6 +26,46 @@ import time
 from typing import Any
 
 
+def _lower_process_priority() -> None:
+    """Windows: run the bridge below normal priority.
+
+    Full rebuilds parse and embed every file; without this the indexing
+    process can starve the interactive session (observed as system-wide
+    lag during concurrent builds). Below-normal keeps the engine warm and
+    responsive while other programs stay smooth.
+    """
+    try:
+        import ctypes
+        BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+        kernel32 = ctypes.windll.kernel32
+        # GetCurrentProcess returns the pseudo-handle -1; ctypes must treat
+        # it as a pointer-sized value or SetPriorityClass sees a truncated
+        # handle and fails silently.
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.SetPriorityClass.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
+    except Exception:  # noqa: BLE001 - priority is best-effort
+        pass
+
+
+def _limit_torch_threads(threads: int = 4) -> None:
+    """Cap torch's CPU thread pool.
+
+    Embedding runs on the GPU, but tokenization and batch assembly still
+    use torch's CPU threads; capping them leaves headroom for the rest of
+    the system instead of letting the pool grab every logical core.
+    """
+    try:
+        import torch
+        torch.set_num_threads(threads)
+    except Exception:  # noqa: BLE001 - torch absent: nothing to cap
+        pass
+
+
+_lower_process_priority()
+_limit_torch_threads()
+
+
 def _to_dict(result: Any) -> dict:
     return {
         "id": result.id,
