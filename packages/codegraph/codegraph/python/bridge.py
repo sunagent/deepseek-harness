@@ -32,14 +32,52 @@ def _to_dict(result: Any) -> dict:
     }
 
 
+def _nl_aware_dynamic_weights(engine, query: str):
+    """Three-tier fusion weights.
+
+    The engine's stock router only gives natural-language queries the
+    vector-heavy weights when they carry strong issue/bug signals; a plain NL
+    query ("how does X work") falls into the graph-first bucket where the
+    vector channel is nearly irrelevant (0.05). This shim keeps the frozen
+    methodology's two stock profiles and adds a middle tier for plain NL so
+    semantic retrieval actually participates in everyday usage.
+    """
+    if engine._detect_query_profile(query) == "issue":
+        return (0.3, 0.5, 0.2)          # issue/bug report: vector-heavy
+    if engine._detect_query_type(query) == "nl":
+        return (0.5, 0.3, 0.2)          # plain NL: vector-weighted middle ground
+    return (0.9, 0.05, 0.05)            # code/function-memory: graph-first
+
+
+def _install_engine_patches() -> bool:
+    """Apply engine-side behavioral fixes at import time (module-level, so any
+    caller that imports this bridge gets them, not just the service init path).
+
+    Two fixes for the reused codegraph_rag engine, neither touching its source:
+    1. Its hardcoded ignore list covers VCS/build dirs but not the TypeScript
+       tsc output dir; without this the index mixes compiled artifacts into
+       every query.
+    2. Its weight router only gives natural-language queries vector-heavy
+       weights under strong issue/bug signals; plain NL falls into the
+       graph-first bucket where the vector channel is nearly irrelevant.
+    """
+    try:
+        import codegraph_rag.indexer as _indexer
+        _indexer._IGNORE_DIRS.update({"lib", "dist", "out", "coverage"})
+        import codegraph_rag.search as _search
+        _search.SearchEngine._get_dynamic_weights = _nl_aware_dynamic_weights
+        return True
+    except Exception as error:  # noqa: BLE001 - engine absent: keep the bridge loadable
+        print(f"[codegraph bridge] engine patches not applied: {error}", file=sys.stderr)
+        return False
+
+
+_ENGINE_PATCHED = _install_engine_patches()
+
+
 def _load_rag(workspace: str, index_dir: str, provider: str, model_name: str):
     from codegraph_rag.api import CodeGraphRAG
     from codegraph_rag.config import CodeGraphConfig
-    # The engine's hardcoded ignore list covers VCS/build dirs but not the
-    # TypeScript/tsc output dir; without this the index would mix compiled
-    # artifacts into every query. Patch the module-level set at load time.
-    import codegraph_rag.indexer as _indexer
-    _indexer._IGNORE_DIRS.update({"lib", "dist", "out", "coverage"})
 
     config = CodeGraphConfig(enabled=True)
     config.embedding.provider = None if provider == "none" else provider
