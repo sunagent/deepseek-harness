@@ -23,6 +23,7 @@
    - 模型设置 `ui-settings-models`：customRoute Provider ID→提供方 ID（无引号键，需注意扫描覆盖）
    - Cordis 面板 `ui-cordis`：panel.trigger Cordis Plugin→Cordis 插件、panel.runningCount {count} running→运行中 {count}、新增 row.inspect（检查）
 - **Full access 权限标签全面汉化**（本次补充）：编辑器权限菜单（ui-conversation PermissionSelect）、/permission 弹层（ui-permission-presets optionsOf）与设置行（PermissionRow）的 `Full access` 标签均改为经 locale key `permission.fullAccess` 渲染（zh 完全访问 / en Full access）；settings-store 数据层标签由渲染层覆盖，popup 注册块同步新增该 key
+- **插件列表页重新设计**（功能改进，非汉化）：`ui-settings-plugin-inventory` 按 8 类分组展示（核心引擎/工具与沙箱/技能与子代理/目标计划与上下文/存储与数据/服务与传输/界面组件/其他），129 个内置插件均有 zh/en 一行功能说明（`plugin-metadata.ts` 目录 + `plugin.<id>.desc` 文案），分类标题可折叠、搜索覆盖名称/ID/说明，未知自定义插件归入「其他」
    - 公共字典 `packages/client/locale/src/locales/zh.ts`：修正 round 1 遗留的 `'ok'` 键缩进
 4. **组件硬编码英文抽取**（全部完成）：
    - 轨迹视图 `TrajectoryTable.tsx` / `TrajectoryTimeline.tsx`：新增 105 个 key（`table.*` 约 100 个 + `timeline.*` 5 个），t 透传至全部子组件；覆盖标签页、状态、tooltip（总计/TTFT/解码）、折叠摘要、aria-label/title 等
