@@ -50,23 +50,46 @@ export class CodeGraphCardController {
 
   /**
    * @param remote - the client Remote face carrying the codeGraphStatus namespace.
-   * @param schedule - timer-service scheduler; returns the disposer for one poll.
+   * @param schedule - injected scheduler; may be the timer SERVICE's repeating
+   *   interval, so the controller normalizes it to a one-shot chain itself.
    * @param sessionId - the session this controller serves; its workspace is
    *   resolved host-side so each session's index view drives its own project.
    */
   constructor(
     private readonly remote: ClientRemote,
-    schedule: (callback: () => void, delay: number) => () => void,
+    private readonly schedule: (callback: () => void, delay: number) => () => void,
     private readonly sessionId: string | undefined,
   ) {
-    this.schedule = (delay) => {
-      this.cancelNext = schedule(() => { void this.refresh() }, delay)
-    }
     void this.refresh()
   }
 
-  /** Chain the next poll through the injected scheduler. */
-  private schedule: (delay: number) => void = () => {}
+  /**
+   * Chain the next poll through the injected scheduler.
+   *
+   * The injected scheduler is the timer SERVICE's `interval`, which repeats.
+   * The poll chain must stay linear: each registered timer cancels itself on
+   * its first fire (one-shot), and the previous pending timer is cancelled
+   * before the next is registered. Without the self-cancel, every refresh
+   * would register another repeating interval and the poll rate would grow
+   * exponentially until the page stalls on ERR_INSUFFICIENT_RESOURCES.
+   */
+  private scheduleNext(delay: number): void {
+    this.cancelNext()
+    let dispose: (() => void) | undefined
+    dispose = this.schedule(() => {
+      const current = dispose
+      dispose = undefined
+      if (current !== undefined) current()
+      void this.refresh()
+    }, delay)
+    this.cancelNext = () => {
+      if (dispose !== undefined) {
+        const current = dispose
+        dispose = undefined
+        current()
+      }
+    }
+  }
 
   /** Poll once and schedule the next poll at the cadence the state calls for. */
   private async refresh(): Promise<void> {
@@ -75,26 +98,26 @@ export class CodeGraphCardController {
       // The namespace mounts asynchronously at page boot; keep polling instead
       // of surfacing a transient absence as an error.
       if (namespace === undefined) {
-        this.schedule(POLL_MS)
+        this.scheduleNext(POLL_MS)
         return
       }
       const result = await namespace.status(this.sessionId)
       if (!result.ok) {
         this.store.set({ status: 'error' })
-        this.schedule(POLL_MS)
+        this.scheduleNext(POLL_MS)
         return
       }
       const index = result.value
       if (index === undefined) {
         this.store.set({ status: 'error' })
-        this.schedule(POLL_MS)
+        this.scheduleNext(POLL_MS)
         return
       }
       this.store.set({ status: 'ready', index })
-      this.schedule(index.state === 'indexing' ? POLL_MS : SETTLED_POLL_MS)
+      this.scheduleNext(index.state === 'indexing' ? POLL_MS : SETTLED_POLL_MS)
     } catch {
       this.store.set({ status: 'error' })
-      this.schedule(POLL_MS)
+      this.scheduleNext(POLL_MS)
     }
   }
 

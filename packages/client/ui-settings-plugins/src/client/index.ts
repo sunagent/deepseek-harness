@@ -190,7 +190,10 @@ export function apply(ctx: ClientContext): void {
       if (controller === undefined) {
         controller = new CodeGraphCardController(
           ctx.remote,
-          (callback, delay) => timer.interval(callback, delay),
+          // One-shot scheduler: the controller chains its own next poll, so a
+          // repeating interval would re-register itself on every refresh and
+          // the poll rate would explode. `timeout` matches the chain contract.
+          (callback, delay) => timer.timeout(callback, delay),
           sessionId,
         )
         codeGraphControllers.set(sessionId, controller)

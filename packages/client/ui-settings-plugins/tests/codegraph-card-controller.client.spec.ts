@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * CodeGraphCardController: polls the codeGraphStatus Remote fast while an
  * index is building, then settles into a low-frequency refresh once the index
@@ -65,12 +66,16 @@ function fakeRemote(script: Script = {}) {
   return { remote, calls }
 }
 
-/** Scheduler over vi fake timers; mirrors the timer-service disposer contract. */
+/**
+ * Scheduler over vi fake timers; mirrors the timer SERVICE's repeating
+ * interval (the real injection), so a controller that fails to normalize it
+ * to a one-shot chain would re-register the interval on every refresh.
+ */
 function fakeSchedule() {
   const disposers: Array<() => void> = []
   const schedule = (callback: () => void, delay: number): (() => void) => {
-    const id = setTimeout(callback, delay)
-    const dispose = (): void => { clearTimeout(id) }
+    const id = setInterval(callback, delay)
+    const dispose = (): void => { clearInterval(id) }
     disposers.push(dispose)
     return dispose
   }
@@ -146,6 +151,20 @@ describe('CodeGraphCardController', () => {
     const { controller } = makeController({ status: () => Promise.reject(new Error('down')) })
     await vi.advanceTimersByTimeAsync(0)
     expect(controller.inject().hooks.codeGraphCard.getSnapshot()).toEqual({ status: 'error' })
+  })
+
+  it('does not multiply polls when the injected scheduler repeats', async () => {
+    vi.useFakeTimers()
+    const { controller, calls } = makeController({ status: () => Promise.resolve(indexing()) })
+    await vi.advanceTimersByTimeAsync(0)
+    // One poll per 2s cadence. A leaky repeating interval would re-register
+    // itself on every refresh and the poll count would grow super-linearly.
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(calls).toHaveLength(1 + Math.floor(10_000 / 2000))
+    expect(controller.inject().hooks.codeGraphCard.getSnapshot()).toEqual({
+      status: 'ready',
+      index: indexing(),
+    })
   })
 
   it('stops polling after dispose', async () => {
