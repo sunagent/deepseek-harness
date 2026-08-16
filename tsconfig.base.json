@@ -237,6 +237,7 @@
         "./packages/fs/*/src",
         "./packages/lsp/*/src",
         "./packages/skill/*/src",
+        "./packages/codegraph/*/src",
         "./packages/compaction/*/src",
         "./packages/context/*/src",
         "./packages/goal/*/src",

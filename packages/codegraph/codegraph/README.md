@@ -40,7 +40,7 @@ The web-app bundle row reads `DSH_CODEGRAPH_PYTHON` / `DSH_CODEGRAPH_SOURCE` env
 
 #### What the model sees
 
-The `codegraph_search` schema: `query` (symbol name, natural language, or a code fragment), optional `topK` (1-50, default 10), and optional `activeFile` (relative to the session cwd) to bias results. The description teaches the relation-query syntax (`who calls <symbol>`, `callers of <symbol>`, `referenced by <symbol>`) so graph queries route to the call graph instead of degrading to keyword search.
+The generated [`codegraph_search` schema](../../../docs/tool-catalog.md#deepseek-aidsh-codegraph): `query` (symbol name, natural language, or a code fragment), optional `topK` (1-50, default 10), and optional `activeFile` (relative to the session cwd) to bias results. The description teaches the relation-query syntax (`who calls `symbol``, `callers of `symbol``, `referenced by `symbol``) so graph queries route to the call graph instead of degrading to keyword search.
 
 #### Token effect
 

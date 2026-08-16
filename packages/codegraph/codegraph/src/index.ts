@@ -67,7 +67,6 @@ export function apply(ctx: Context, config: Config): void {
     modelName: config.modelName ?? 'jinaai/jina-embeddings-v2-base-code',
   })
   ctx.effect(() => () => { void service.close() }, 'tool-codegraph: bridge teardown')
-  ctx.provide('codeGraph', () => service)
 
   ctx.tools.register(defineTool({
     name: 'codegraph_search',
@@ -77,11 +76,11 @@ export function apply(ctx: Context, config: Config): void {
       + 'Use it to locate function/class definitions or answer "where is the code that does X" questions '
       + 'that plain grep cannot answer semantically. Returns ranked hits with file path, line number, symbol, '
       + 'signature, and a code snippet. '
-      + 'RELATION QUERIES: to find who calls a function, ask exactly "callers of <symbol>" or "who calls <symbol>" '
-      + '(returns the actual callers, not the definition). To find what a function calls, ask "what does <symbol> call" '
-      + 'or "callees of <symbol>". Before modifying a function, always query its callers first to avoid breaking call sites.',
+      + 'RELATION QUERIES: to find who calls a function, ask exactly "callers of `symbol`" or "who calls `symbol`" '
+      + '(returns the actual callers, not the definition). To find what a function calls, ask "what does `symbol` call" '
+      + 'or "callees of `symbol`". Before modifying a function, always query its callers first to avoid breaking call sites.',
     parameters: {
-      query: { type: 'string', required: true, description: 'Symbol name, natural-language description, code fragment, or a relation phrase like "callers of <symbol>" / "who calls <symbol>" / "what does <symbol> call".' },
+      query: { type: 'string', required: true, description: 'Symbol name, natural-language description, code fragment, or a relation phrase like "callers of `symbol`" / "who calls `symbol`" / "what does `symbol` call".' },
       topK: { type: 'number', description: 'Maximum hits to return (default 10, max 50).' },
       activeFile: { type: 'string', description: 'Relative path of the file currently being edited, to bias results toward it.' },
     },

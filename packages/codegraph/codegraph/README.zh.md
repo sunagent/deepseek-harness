@@ -40,7 +40,7 @@ web-app 组合包行读取 `DSH_CODEGRAPH_PYTHON` / `DSH_CODEGRAPH_SOURCE` 环�
 
 #### 模型看到的内容
 
-`codegraph_search` 的 schema：`query`（符号名、自然语言或代码片段）、可选 `topK`（1-50，默认 10）、可选 `activeFile`（相对会话 cwd）用于偏置结果。描述中教授关系查询语法（`who calls <symbol>`、`callers of <symbol>`、`referenced by <symbol>`），使图查询直达调用图而非退化为关键词搜索。
+生成的 [`codegraph_search` schema](../../../docs/tool-catalog.md#deepseek-aidsh-codegraph)：`query`（符号名、自然语言或代码片段）、可选 `topK`（1-50，默认 10）、可选 `activeFile`（相对会话 cwd）用于偏置结果。描述中教授关系查询语法（`who calls `symbol``、`callers of `symbol``、`referenced by `symbol``），使图查询直达调用图而非退化为关键词搜索。
 
 #### Token 影响
 

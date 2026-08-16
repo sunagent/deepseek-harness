@@ -15,6 +15,7 @@ This table connects model-visible tool names to the plugin package and service s
 
 | Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |
 | --- | --- | --- | --- | --- | --- |
+| `@deepseek-ai/dsh-codegraph` | `codegraph_search` | `ctx.tools`, `the codeGraph bridge service` | `tool/call`, `tool/result` | - | codegraph_search is the model-facing consumer of the codeGraph bridge over the DeerFlow codegraph_rag engine (a deployment-provided Python venv and source checkout). Symbol queries hit definitions exactly; natural-language queries mix graph+BM25 (+local embeddings when configured); relation phrases ("callers of `symbol`", "who calls `symbol`", "what does `symbol` call", "callees of `symbol`") route to the call graph instead of keyword search. |
 | `@deepseek-ai/dsh-tool-ask-user` | `ask_user_question` | `ctx.tools`, `ctx.userQuestions` | `tool/call`, `tool/result after a UI/provider answers the question` | - | ask_user_question pauses the tool call until the active UI provider returns a human answer. |
 | `@deepseek-ai/dsh-tools` | `run_code` | `ctx.tools`, `ctx.codeRuntime (execution time)`, `ctx.systemPrompt` | `tool/call`, `one tool/code-dispatch-start + tool/code-dispatch pair per bridged sub-call`, `tool/result` | - | Owned by the tool registry as a reserved transport outside filterable capability layers under `mode: code` / `mode: both` (see the Code Mode Agent Note). Under `code` it is the registry's only wire contribution; the other visible capabilities are declared in a generated SDK section in the loaded runtime's language, and a program calls them through bindings scheduled under the native concurrency contract (submission-ordered starts and policy; concurrency-safe bodies overlap up to `maxParallelSubCalls`) that re-enter the complete guarded tool pipeline and link each nested execution to this outer result. |
 | `@deepseek-ai/dsh-plan-mode` | `exit_plan_mode` | `ctx.tools`, `ctx.systemPrompt`, `ctx.userQuestions (execution time, opportunistic)` | `tool/call`, `plan/mode inactive on an approved review`, `tool/result` | - | exit_plan_mode stays in the model-facing schema while planning is inactive so transitions add no tool-catalog churn on top of the plan-policy change. Its execute path rejects calls outside plan mode; in plan mode it presents the plan over the user-questions seam (approve / keep planning with feedback), and approval logs plan mode inactive at the step boundary. |
@@ -39,6 +40,41 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`, `owning Agent session` | `tool/call`, `todo/write`, `tool/result` | - | todo_write is session-owned state; UIs render the latest todo/write event as a checklist. `allowParallelInProgress` is required with no default, so the catalog states its choice: `true`, whose description invites several `in_progress` items. A deployment choosing `false` receives the same tool with a description asking for exactly one active task. |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`, `ctx.workflowEngine`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents the script children)` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
+
+<a id="deepseek-aidsh-codegraph"></a>
+
+## `@deepseek-ai/dsh-codegraph`
+
+### `codegraph_search`
+
+Search the current workspace codebase by symbol, natural language, or call-graph relation. Combines symbol/call-graph structure with BM25 text retrieval (and local embeddings when configured). Use it to locate function/class definitions or answer "where is the code that does X" questions that plain grep cannot answer semantically. Returns ranked hits with file path, line number, symbol, signature, and a code snippet. RELATION QUERIES: to find who calls a function, ask exactly "callers of `symbol`" or "who calls `symbol`" (returns the actual callers, not the definition). To find what a function calls, ask "what does `symbol` call" or "callees of `symbol`". Before modifying a function, always query its callers first to avoid breaking call sites.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Symbol name, natural-language description, code fragment, or a relation phrase like \"callers of `symbol`\" / \"who calls `symbol`\" / \"what does `symbol` call\"."
+    },
+    "topK": {
+      "type": "number",
+      "description": "Maximum hits to return (default 10, max 50)."
+    },
+    "activeFile": {
+      "type": "string",
+      "description": "Relative path of the file currently being edited, to bias results toward it."
+    }
+  },
+  "required": [
+    "query"
+  ]
+}
+```
+
+Source: [`packages/codegraph/codegraph/src/index.ts`](../packages/codegraph/codegraph/src/index.ts)
+
+codegraph_search is the model-facing consumer of the codeGraph bridge over the DeerFlow codegraph_rag engine (a deployment-provided Python venv and source checkout). Symbol queries hit definitions exactly; natural-language queries mix graph+BM25 (+local embeddings when configured); relation phrases ("callers of `symbol`", "who calls `symbol`", "what does `symbol` call", "callees of `symbol`") route to the call graph instead of keyword search.
 
 <a id="deepseek-aidsh-tool-ask-user"></a>
 
