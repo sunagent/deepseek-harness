@@ -482,8 +482,14 @@ class Bridge:
             rel = []
             for item in items:
                 p = str(item)
-                if root and p.startswith(root):
-                    p = p[len(root):].lstrip("/\\")
+                # The init workspace arrives with forward slashes while engine
+                # file paths use backslashes on Windows; normalize both sides
+                # before the prefix comparison (verified in the real run).
+                if root:
+                    r = root.replace("\\", "/")
+                    q = p.replace("\\", "/")
+                    if q.startswith(r):
+                        p = q[len(r):].lstrip("/")
                 rel.append(p)
             if len(rel) <= limit:
                 return {"items": rel, "total": len(rel)}
