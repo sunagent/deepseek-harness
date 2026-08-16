@@ -169,7 +169,11 @@ export const KNOWN_PLUGINS: Readonly<Record<string, PluginMeta>> = {
   'ui-subagent': { category: 'ui', description: 'plugin.ui-subagent.desc', detail: 'plugin.ui-subagent.detail' },
 }
 
-/** Look up one entry by Loader id; unknown ids return undefined. */
+/**
+ * Look up one entry by Loader id.
+ * @param entryId - the Loader entry id of the plugin row.
+ * @returns the plugin metadata, or undefined for unknown ids.
+ */
 export function pluginMetaOf(entryId: string): PluginMeta | undefined {
   return KNOWN_PLUGINS[entryId]
 }

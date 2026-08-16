@@ -95,18 +95,42 @@ def _install_engine_patches() -> bool:
             The engine's stock pipeline only folds 1-hop neighbors into symbol
             results; a "who calls X" query therefore ranks the definition
             itself first. Directing the intent to callers()/callees() returns
-            the actual relation owners.
+            the actual relation owners. Routing requires an EXACT graph node:
+            the engine's fuzzy fallback resolves unrelated prefixes (parse ->
+            parseArguments) and returns wrong owners, verified in the 20-task
+            run.
             """
+            graph = self._call_graph
+
+            def _resolve_node(symbol: str):
+                if graph is None:
+                    return None
+                if symbol in graph._graph:
+                    return symbol
+                suffix = "." + symbol
+                for node in graph._graph:
+                    if node.endswith(suffix):
+                        return node
+                return None
+
             match = _RELATION_CALLERS.search(query)
             if match:
-                hits = self._graph_engine.callers(match.group(1), depth=1)
-                if hits:
-                    return hits[:top_k]
+                symbol = match.group(1)
+                resolved = _resolve_node(symbol)
+                if resolved is not None:
+                    hits = self._graph_engine.callers(resolved, depth=1)
+                    if hits:
+                        return hits[:top_k]
+                return None  # exact node absent: normal search handles it
             match = _RELATION_CALLEES.search(query)
             if match:
-                hits = self._graph_engine.callees(match.group(1), depth=1)
-                if hits:
-                    return hits[:top_k]
+                symbol = match.group(1)
+                resolved = _resolve_node(symbol)
+                if resolved is not None:
+                    hits = self._graph_engine.callees(resolved, depth=1)
+                    if hits:
+                        return hits[:top_k]
+                return None
             return None
 
         _original_search = _search.SearchEngine.search
@@ -128,7 +152,16 @@ def _install_engine_patches() -> bool:
             # must still carry the intact identifier (verified end-to-end).
             import re as _re
             if _re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", query.strip()):
-                return _original_search(self, query, **kwargs)
+                hits = _original_search(self, query, **kwargs)
+                if hits:
+                    return hits
+                # Exact lookup returned nothing: retry with the identifier
+                # split into words (sessionProjection -> session Projection),
+                # which the multi-word path matches far better (verified).
+                split = _re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", query)
+                if split != query:
+                    return _original_search(self, split, **kwargs)
+                return hits
             augmented = query
             for token in _re.findall(r"[a-z0-9]+(?:[A-Z][a-z0-9]+)+", query):
                 split = _re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", token)

@@ -157,7 +157,10 @@ export class CodeGraphService extends Service {
     return queued
   }
 
-  /** Initialize (or re-initialize) the bridge on one workspace. */
+  /**
+   * Initialize (or re-initialize) the bridge on one workspace.
+   * @param workspace - absolute workspace path whose index this bridge serves.
+   */
   async init(workspace: string): Promise<void> {
     if (this.currentWorkspace === workspace) return
     await this.request('init', {
@@ -169,19 +172,34 @@ export class CodeGraphService extends Service {
     this.currentWorkspace = workspace
   }
 
-  /** Build or refresh the workspace index; returns engine stats. */
+  /**
+   * Build or refresh the workspace index.
+   * @param workspace - absolute workspace path to index.
+   * @returns engine stats (files indexed, chunks, symbols).
+   */
   async index(workspace: string): Promise<Record<string, number>> {
     await this.init(workspace)
     return await this.request('index') as Record<string, number>
   }
 
-  /** Reindex one file after an edit. */
+  /**
+   * Reindex one file after an edit.
+   * @param workspace - absolute workspace path containing the file.
+   * @param file - path of the changed file relative to the workspace.
+   * @returns engine stats for the refreshed file.
+   */
   async reindex(workspace: string, file: string): Promise<Record<string, number>> {
     await this.init(workspace)
     return await this.request('reindex', { file }) as Record<string, number>
   }
 
-  /** Search one workspace; returns ranked hits. */
+  /**
+   * Search one workspace with ranked hits.
+   * @param workspace - absolute workspace path to search.
+   * @param query - symbol name, natural-language description, or relation phrase.
+   * @param options - search tuning: topK, activeFile, language, allowCrossLanguage.
+   * @returns ranked search hits with symbol/file metadata.
+   */
   async search(
     workspace: string,
     query: string,
