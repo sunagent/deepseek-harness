@@ -654,6 +654,13 @@ class WorkspaceEngine:
                     self.state = "error"
                     self.last_error = str(error)
                 return
+            finally:
+                # A full build parses and embeds every file; Python/transformers
+                # memory pools can keep the peak resident (observed ~12GB for
+                # two concurrent builds vs ~2GB steady). Collect eagerly so the
+                # RSS returns to the steady state while the engine stays warm.
+                import gc as _gc
+                _gc.collect()
             with self._lock:
                 self.stats = stats
                 self.last_indexed_at = time.time()
