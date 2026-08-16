@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../codegraph/codegraph"
+    },
+    {
       "path": "../locale"
     },
     {

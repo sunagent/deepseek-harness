@@ -92,9 +92,36 @@ run('CodeGraphService over the Python bridge', () => {
     }
   })
 
-  it('auto-indexes an unknown workspace and returns an empty result instead of failing', async () => {
-    const unknown = join(SAMPLE, '..', 'does-not-exist')
-    const hits = await service.search(unknown, 'x')
-    expect(hits).toEqual([])
+  it('reports blast radius: upstream caller for normalize_text, unknown symbol resolves null', async () => {
+    const impact = await service.impact(SAMPLE, 'normalize_text')
+    expect(impact.resolved).not.toBeNull()
+    // find_tokens calls normalize_text in beta.py, so find_tokens is upstream
+    expect(impact.upstream.items).toContain('find_tokens')
+    expect(impact.affectedCount).toBeGreaterThanOrEqual(1)
+    expect(impact.affectedFiles.total).toBeGreaterThanOrEqual(1)
+
+    const missing = await service.impact(SAMPLE, 'noSuchSymbolEver')
+    expect(missing.resolved).toBeNull()
+    expect(missing.affectedCount).toBe(0)
+  })
+
+  it('reports index status: lazy init, indexing progress, then ready stats', async () => {
+    // A fresh workspace (never indexed) reports idle before any build.
+    const unknown = join(SAMPLE, '..', 'status-workspace')
+    const idle = await service.status(unknown)
+    expect(idle.initialized).toBe(true)
+    expect(idle.state).toBe('idle')
+    expect(idle.stats).toBeNull()
+
+    // search before the first build raises a clear "index building" error
+    // instead of hanging or returning garbage.
+    await expect(service.search(unknown, 'x')).rejects.toThrow(/index/i)
+
+    // A completed index reports ready with stats and a timestamp.
+    await service.index(unknown)
+    const ready = await service.status(unknown)
+    expect(ready.state).toBe('ready')
+    expect(ready.stats).not.toBeNull()
+    expect(ready.lastIndexedAt).toBeGreaterThan(0)
   })
 })

@@ -11,6 +11,9 @@ export type PluginsSettingsLocaleKey =
   | 'webSearchTitle' | 'webSearchDescription'
   | 'webSearchApiKey' | 'webSearchApiKeyHint' | 'webSearchApiKeySet' | 'webSearchApiKeyUnset'
   | 'webSearchBaseUrl' | 'webSearchBaseUrlHint' | 'webSearchMaxUses' | 'webSearchMaxUsesHint'
+  | 'codeGraphTitle' | 'codeGraphDescription' | 'codeGraphIndexing' | 'codeGraphReady'
+  | 'codeGraphError' | 'codeGraphLoading' | 'codeGraphUnavailable' | 'codeGraphProgress'
+  | 'codeGraphFiles' | 'codeGraphChunks' | 'codeGraphSymbols' | 'codeGraphIdle' | 'codeGraphFailed'
 
 /** English copy. */
 export const en: Record<PluginsSettingsLocaleKey, string> = {
@@ -51,6 +54,19 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   webSearchBaseUrlHint: 'Leave blank to use the provider default.',
   webSearchMaxUses: 'Max searches per request',
   webSearchMaxUsesHint: 'How many times one request may search before it must answer.',
+  codeGraphTitle: 'CodeGraph index',
+  codeGraphDescription: 'Semantic code search index for the current workspace.',
+  codeGraphIndexing: 'Indexing',
+  codeGraphReady: 'Ready',
+  codeGraphError: 'Error',
+  codeGraphLoading: 'Reading index status…',
+  codeGraphUnavailable: 'The CodeGraph bridge is unavailable.',
+  codeGraphProgress: 'Indexing',
+  codeGraphFiles: 'Files',
+  codeGraphChunks: 'Chunks',
+  codeGraphSymbols: 'Symbols',
+  codeGraphIdle: 'No index yet; the first search builds it automatically.',
+  codeGraphFailed: 'The last index build failed.',
 }
 
 /** Simplified Chinese copy. */
@@ -92,4 +108,17 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   webSearchBaseUrlHint: '留空则使用提供方默认地址。',
   webSearchMaxUses: '单次请求最多搜索次数',
   webSearchMaxUsesHint: '一次请求在必须作答前最多可以搜索多少次。',
+  codeGraphTitle: 'CodeGraph 索引',
+  codeGraphDescription: '当前工作区的语义代码搜索索引。',
+  codeGraphIndexing: '索引中',
+  codeGraphReady: '就绪',
+  codeGraphError: '出错',
+  codeGraphLoading: '正在读取索引状态…',
+  codeGraphUnavailable: 'CodeGraph 桥接服务不可用。',
+  codeGraphProgress: '索引进度',
+  codeGraphFiles: '文件',
+  codeGraphChunks: '分块',
+  codeGraphSymbols: '符号',
+  codeGraphIdle: '尚未建立索引；首次搜索会自动构建。',
+  codeGraphFailed: '最近一次索引构建失败。',
 }

@@ -6,7 +6,11 @@ Line-delimited JSON over stdin/stdout: request lines {"id", "method",
 CodeGraphRAG instance per workspace; the host spawns this script through the
 configured python interpreter and manages its lifecycle.
 
-Methods: ping / init / index / reindex / search / close.
+Methods: ping / init / index / reindex / search / status / close.
+
+Indexing runs on a background thread so `status` can report progress while a
+first full build is in flight; search requests during an index raise a clear
+error instead of blocking the whole bridge.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from typing import Any
 
 
@@ -54,6 +59,26 @@ def _nl_aware_dynamic_weights(engine, query: str):
     if engine._detect_query_type(query) == "nl":
         return _NL_MIDDLE_WEIGHTS        # plain NL: vector-weighted middle ground (env-tunable)
     return (0.9, 0.05, 0.05)            # code/function-memory: graph-first
+
+
+def _resolve_graph_node(graph, symbol: str):
+    """Resolve a bare symbol to an exact call-graph node: exact match
+    first, then a dotted-suffix match (executeToolCalls ->
+    ...agent.ts.executeToolCalls). Returns None when no exact node
+    exists, so callers can fall back to normal search instead of
+    letting the engine's fuzzy matching resolve unrelated prefixes
+    (parse -> parseArguments, verified in the 20-task run).
+    """
+    if graph is None:
+        return None
+    if symbol in graph._graph:
+        return symbol
+    suffix = "." + symbol
+    for node in graph._graph:
+        if node.endswith(suffix):
+            return node
+    return None
+
 
 
 def _install_engine_patches() -> bool:
@@ -108,21 +133,10 @@ def _install_engine_patches() -> bool:
             """
             graph = self._call_graph
 
-            def _resolve_node(symbol: str):
-                if graph is None:
-                    return None
-                if symbol in graph._graph:
-                    return symbol
-                suffix = "." + symbol
-                for node in graph._graph:
-                    if node.endswith(suffix):
-                        return node
-                return None
-
             match = _RELATION_CALLERS.search(query)
             if match:
                 symbol = match.group(1)
-                resolved = _resolve_node(symbol)
+                resolved = _resolve_graph_node(graph, symbol)
                 if resolved is not None:
                     hits = self._graph_engine.callers(resolved, depth=1)
                     if hits:
@@ -131,7 +145,7 @@ def _install_engine_patches() -> bool:
             match = _RELATION_CALLEES.search(query)
             if match:
                 symbol = match.group(1)
-                resolved = _resolve_node(symbol)
+                resolved = _resolve_graph_node(graph, symbol)
                 if resolved is not None:
                     hits = self._graph_engine.callees(resolved, depth=1)
                     if hits:
@@ -203,6 +217,69 @@ def _install_engine_patches() -> bool:
 
 
 _ENGINE_PATCHED = _install_engine_patches()
+# ── index progress & status (shared with the background index thread) ──
+
+_PROGRESS_LOCK = threading.Lock()
+_PROGRESS: dict = {
+    "phase": "idle",          # discover | parse | embed | done
+    "files_done": 0,
+    "files_total": 0,
+}
+_INDEX_STATE = "idle"         # idle | indexing | ready | error
+_LAST_STATS: dict | None = None
+_LAST_INDEXED_AT: float | None = None
+_INDEX_ERROR: str | None = None
+
+
+def _install_progress_patches() -> bool:
+    """Track per-file indexing progress without touching engine sources.
+
+    The engine's index_workspace loops discover -> parse each file -> embed
+    batches; wrapping its per-file hook and batch embedder lets status requests
+    report live progress during the first (slow) full build.
+    """
+    try:
+        import codegraph_rag.indexer as _indexer
+
+        _orig_discover = _indexer.CodeGraphIndexer._discover_files
+
+        def _tracked_discover(self, root):
+            files = _orig_discover(self, root)
+            with _PROGRESS_LOCK:
+                _PROGRESS["phase"] = "discover"
+                _PROGRESS["files_total"] = len(files)
+                _PROGRESS["files_done"] = 0
+            return files
+
+        _indexer.CodeGraphIndexer._discover_files = _tracked_discover
+
+        _orig_index_file = _indexer.CodeGraphIndexer._index_file
+
+        def _tracked_index_file(self, file_path):
+            result = _orig_index_file(self, file_path)
+            with _PROGRESS_LOCK:
+                _PROGRESS["phase"] = "parse"
+                _PROGRESS["files_done"] += 1
+            return result
+
+        _indexer.CodeGraphIndexer._index_file = _tracked_index_file
+
+        _orig_embed = _indexer.CodeGraphIndexer.embed_files_incremental
+
+        def _tracked_embed(self, file_paths, **kwargs):
+            with _PROGRESS_LOCK:
+                _PROGRESS["phase"] = "embed"
+            return _orig_embed(self, file_paths, **kwargs)
+
+        _indexer.CodeGraphIndexer.embed_files_incremental = _tracked_embed
+        return True
+    except Exception as error:  # noqa: BLE001 - engine absent: keep the bridge loadable
+        print(f"[codegraph bridge] progress patches not applied: {error}", file=sys.stderr)
+        return False
+
+
+_PROGRESS_PATCHED = _install_progress_patches()
+
 
 
 def _load_rag(workspace: str, index_dir: str, provider: str, model_name: str):
@@ -214,13 +291,18 @@ def _load_rag(workspace: str, index_dir: str, provider: str, model_name: str):
     if provider != "none":
         config.embedding.model_name = model_name
     config.storage.persist_directory = index_dir
-    return CodeGraphRAG(workspace, config=config, auto_index=True)
+    # Indexing is explicit (bridge `index`) and runs on a background thread
+    # so status queries stay responsive during the first slow build.
+    return CodeGraphRAG(workspace, config=config, auto_index=False)
 
 
 class Bridge:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._rag: Any = None
+        self._index_thread: threading.Thread | None = None
+        self._workspace: str | None = None
+        self._index_dir: str | None = None
 
     def dispatch(self, method: str, params: dict) -> Any:
         with self._lock:
@@ -228,22 +310,36 @@ class Bridge:
                 return {"ok": True}
             if method == "init":
                 if self._rag is not None:
+                    self._wait_index_idle()
                     self._rag.close()
+                # New workspace: reset module-level status; the previous
+                # workspace's ready/stats must not leak into the new one.
+                global _INDEX_STATE, _LAST_STATS, _LAST_INDEXED_AT, _INDEX_ERROR
+                with _PROGRESS_LOCK:
+                    _INDEX_STATE = "idle"
+                    _LAST_STATS = None
+                    _LAST_INDEXED_AT = None
+                    _INDEX_ERROR = None
+                    _PROGRESS.update(phase="idle", files_done=0, files_total=0)
                 self._rag = _load_rag(
                     params["workspace"],
                     params["indexDir"],
                     params.get("provider", "none"),
                     params.get("modelName", "jinaai/jina-embeddings-v2-base-code"),
                 )
+                self._workspace = params["workspace"]
+                self._index_dir = params["indexDir"]
                 return {"ok": True}
             rag = self._rag
             if rag is None:
                 raise RuntimeError("codegraph bridge not initialized")
             if method == "index":
-                return rag.index()
-            if method == "reindex":
-                return rag.reindex_file(params["file"])
+                self._start_index(rag)
+                return {"started": True}
+            if method == "status":
+                return self._status()
             if method == "search":
+                self._require_ready()
                 results = rag.search(
                     params["query"],
                     top_k=int(params.get("topK", 10)),
@@ -252,12 +348,146 @@ class Bridge:
                     allow_cross_language=bool(params.get("allowCrossLanguage", False)),
                 )
                 return [_to_dict(r) for r in results]
+            if method == "reindex":
+                self._require_ready()
+                return rag.reindex_file(params["file"])
+            if method == "impact":
+                self._require_ready()
+                return self._impact(rag, params.get("symbol", ""))
             if method == "close":
+                self._wait_index_idle()
+                if self._index_thread is not None and self._index_thread.is_alive():
+                    # The background build still owns the engine; the host kills
+                    # the child process, so skip the graceful close entirely.
+                    self._rag = None
+                    return {"ok": True}
                 rag.close()
                 self._rag = None
                 return {"ok": True}
             raise RuntimeError("unknown method: " + method)
 
+    def _start_index(self, rag: Any) -> None:
+        """Start a full index on a background thread unless one is running."""
+        global _INDEX_STATE, _INDEX_ERROR
+        with _PROGRESS_LOCK:
+            if _INDEX_STATE == "indexing" and self._index_thread is not None:
+                return
+            _PROGRESS.update(phase="discover", files_done=0, files_total=0)
+            _INDEX_STATE = "indexing"
+            _INDEX_ERROR = None
+
+        def _run() -> None:
+            global _LAST_STATS, _LAST_INDEXED_AT, _INDEX_STATE, _INDEX_ERROR
+            try:
+                stats = rag.index()
+            except Exception as error:  # noqa: BLE001 - boundary: report to host
+                with _PROGRESS_LOCK:
+                    _INDEX_STATE = "error"
+                    _INDEX_ERROR = str(error)
+                return
+            with _PROGRESS_LOCK:
+                _LAST_STATS = stats
+                _LAST_INDEXED_AT = time.time()
+                _PROGRESS["phase"] = "done"
+                _INDEX_STATE = "ready"
+
+        self._index_thread = threading.Thread(target=_run, name="codegraph-index", daemon=True)
+        self._index_thread.start()
+
+    def _status(self) -> dict:
+        """Snapshot of index state, live progress, and last completed stats."""
+        with _PROGRESS_LOCK:
+            progress = {
+                "phase": _PROGRESS["phase"],
+                "filesDone": _PROGRESS["files_done"],
+                "filesTotal": _PROGRESS["files_total"],
+            }
+            return {
+                "initialized": self._rag is not None,
+                "state": _INDEX_STATE,
+                "progress": progress,
+                "stats": _LAST_STATS,
+                "lastIndexedAt": _LAST_INDEXED_AT,
+                "lastError": _INDEX_ERROR,
+                "workspace": self._workspace,
+                "indexDir": self._index_dir,
+            }
+
+    def _require_ready(self) -> None:
+        """Fail a data request while the first index has not finished."""
+        with _PROGRESS_LOCK:
+            state = _INDEX_STATE
+            progress = dict(_PROGRESS)
+        if state == "indexing":
+            raise RuntimeError(
+                f"codegraph index building ({progress['files_done']}/{progress['files_total']} files, "
+                f"phase={progress['phase']}); query codegraph_index_status for progress and retry shortly"
+            )
+        if state == "error":
+            raise RuntimeError(f"codegraph index failed: {_INDEX_ERROR}")
+        if state == "idle":
+            # Never indexed: kick off the first build and tell the caller.
+            rag = self._rag
+            if rag is not None:
+                self._start_index(rag)
+            raise RuntimeError(
+                "codegraph index not built yet; first index started, query "
+                "codegraph_index_status for progress and retry shortly"
+            )
+
+    def _wait_index_idle(self) -> None:
+        """Join a running index thread so a re-init or close sees a stable engine."""
+        thread = self._index_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=30)
+
+    def _impact(self, rag: Any, symbol: str) -> dict:
+        """Blast-radius of changing one symbol: all upstream callers and
+        downstream callees (full-depth BFS) plus the affected files.
+
+        Results are capped so a hot symbol cannot flood the model context:
+        upstream/downstream/affected_symbols each keep the first 50 entries
+        with an overflow marker, while affected_files is the compact summary
+        callers can reason about first.
+        """
+        symbol = symbol.strip()
+        if not symbol:
+            raise RuntimeError("impact requires a symbol")
+        graph = rag.call_graph
+        resolved = _resolve_graph_node(graph, symbol)
+        if resolved is None:
+            return {
+                "symbol": symbol,
+                "resolved": None,
+                "upstream": {"items": [], "total": 0},
+                "downstream": {"items": [], "total": 0},
+                "affectedFiles": {"items": [], "total": 0},
+                "affectedSymbols": {"items": [], "total": 0},
+                "affectedCount": 0,
+            }
+        engine = rag.graph_engine
+        data = engine.impact(resolved)
+
+        def _short(name: str) -> str:
+            # Engine nodes are qualified (file.beta.normalize_text); the model
+            # reasons about bare symbol names, so strip the path prefix.
+            return name.rsplit(".", 1)[-1]
+
+        def _cap(items: list, limit: int = 50) -> dict:
+            short = [_short(item) for item in items]
+            if len(short) <= limit:
+                return {"items": short, "total": len(short)}
+            return {"items": short[:limit], "total": len(short), "truncated": True}
+
+        return {
+            "symbol": data["symbol"],
+            "resolved": resolved,
+            "upstream": _cap(data.get("upstream", [])),
+            "downstream": _cap(data.get("downstream", [])),
+            "affectedFiles": _cap(data.get("affected_files", [])),
+            "affectedSymbols": _cap(data.get("affected_symbols", [])),
+            "affectedCount": data.get("affected_count", 0),
+        }
 
 def main() -> None:
     bridge = Bridge()

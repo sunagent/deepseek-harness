@@ -17,6 +17,55 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Service, type Context } from '@deepseek-ai/cordis'
 
+
+/** Live index progress reported while a full build is in flight. */
+export type CodeGraphIndexProgress = {
+  /** Engine stage: discover | parse | embed | done. */
+  readonly phase: string
+  /** Files whose parse pass finished (embedding may still run). */
+  readonly filesDone: number
+  /** Total source files discovered for the current build. */
+  readonly filesTotal: number
+}
+
+/** Index status snapshot returned by the bridge (see python/bridge.py status). */
+export type CodeGraphIndexStatus = {
+  /** Whether the bridge has an initialized engine for a workspace. */
+  readonly initialized: boolean
+  /** idle (never indexed) | indexing | ready | error. */
+  readonly state: string
+  /** Progress of the current or last index build. */
+  readonly progress: CodeGraphIndexProgress
+  /** Stats of the last completed build, or null before the first build. */
+  readonly stats: { readonly files: number; readonly chunks: number; readonly symbols: number; readonly calls: number } | null
+  /** Epoch seconds of the last completed build, or null. */
+  readonly lastIndexedAt: number | null
+  /** Message of the last failed build, or null. */
+  readonly lastError: string | null
+  /** Workspace the bridge is currently initialized for, or null. */
+  readonly workspace: string | null
+  /** Persist directory of the current index, or null. */
+  readonly indexDir: string | null
+}
+
+/** One capped list inside an impact report: first items plus the total. */
+export type CodeGraphImpactList = {
+  readonly items: string[]
+  readonly total: number
+  readonly truncated?: true
+}
+
+/** Blast-radius report for one symbol (lists capped at 50 by the bridge). */
+export type CodeGraphImpact = {
+  readonly symbol: string
+  readonly resolved: string | null
+  readonly upstream: CodeGraphImpactList
+  readonly downstream: CodeGraphImpactList
+  readonly affectedFiles: CodeGraphImpactList
+  readonly affectedSymbols: CodeGraphImpactList
+  readonly affectedCount: number
+}
+
 /** One search hit returned by the bridge. */
 export interface CodeGraphSearchHit {
   readonly id: string
@@ -59,7 +108,7 @@ export class CodeGraphService extends Service {
   private pending = new Map<number, PendingRequest>()
   private nextId = 1
   private tail: Promise<unknown> = Promise.resolve()
-  private currentWorkspace: string | null = null
+  private currentWorkspaceValue: string | null = null
 
   constructor(ctx: Context, config: CodeGraphBridgeConfig) {
     super(ctx, 'codeGraph')
@@ -162,14 +211,14 @@ export class CodeGraphService extends Service {
    * @param workspace - absolute workspace path whose index this bridge serves.
    */
   async init(workspace: string): Promise<void> {
-    if (this.currentWorkspace === workspace) return
+    if (this.currentWorkspaceValue === workspace) return
     await this.request('init', {
       workspace,
       indexDir: this.indexDirFor(workspace),
       provider: this.config.embeddingProvider,
       modelName: this.config.modelName,
     })
-    this.currentWorkspace = workspace
+    this.currentWorkspaceValue = workspace
   }
 
   /**
@@ -179,7 +228,17 @@ export class CodeGraphService extends Service {
    */
   async index(workspace: string): Promise<Record<string, number>> {
     await this.init(workspace)
-    return await this.request('index') as Record<string, number>
+    await this.request('index')  // starts the background build
+    // The build runs on a bridge thread; poll status until it lands.
+    for (let attempt = 0; attempt < 600; attempt++) {
+      const status = await this.request('status') as CodeGraphIndexStatus
+      if (status.state === 'ready' && status.stats !== null) return status.stats
+      if (status.state === 'error') {
+        throw new Error(`codegraph index failed: ${status.lastError ?? 'unknown'}`)
+      }
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    throw new Error('codegraph index timed out')
   }
 
   /**
@@ -213,6 +272,35 @@ export class CodeGraphService extends Service {
       ...options.language === undefined ? {} : { language: options.language },
       allowCrossLanguage: options.allowCrossLanguage ?? false,
     }) as CodeGraphSearchHit[]
+  }
+
+  /**
+   * Blast-radius analysis for one symbol: all upstream callers and downstream
+   * callees (full-depth BFS) plus the affected files.
+   * @param workspace - absolute workspace path whose index to query.
+   * @param symbol - bare or qualified symbol name.
+   * @returns capped upstream/downstream/affected lists with totals.
+   */
+  async impact(workspace: string, symbol: string): Promise<CodeGraphImpact> {
+    await this.init(workspace)
+    return await this.request('impact', { symbol }) as CodeGraphImpact
+  }
+
+  /** The workspace the bridge is currently initialized for, or null. */
+  currentWorkspace(): string | null {
+    return this.currentWorkspaceValue
+  }
+
+  /**
+   * Read the current index status: state, live progress, and last stats.
+   * The bridge indexes on a background thread, so this stays responsive during
+   * the first (slow) full build.
+   * @param workspace - absolute workspace path whose index status to report.
+   * @returns the bridge status snapshot.
+   */
+  async status(workspace: string): Promise<CodeGraphIndexStatus> {
+    await this.init(workspace)
+    return await this.request('status') as CodeGraphIndexStatus
   }
 
   /** Terminate the bridge child and await its exit. */

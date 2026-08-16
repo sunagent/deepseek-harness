@@ -11,12 +11,49 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { join } from 'node:path'
 import { defaultDshHome } from '@deepseek-ai/dsh-home-paths'
-import { CodeGraphService, type CodeGraphSearchHit } from './service.ts'
+import { CodeGraphService, type CodeGraphImpact, type CodeGraphImpactList, type CodeGraphIndexStatus, type CodeGraphSearchHit } from './service.ts'
 
 export { CodeGraphService } from './service.ts'
-export type { CodeGraphSearchHit, CodeGraphBridgeConfig } from './service.ts'
+
+/**
+ * Remote gateway exposing the live index status to the browser client.
+ * The gateway reads the shared CodeGraphService; the typert loader registers
+ * the generated ./typert manifest and the ./remote client face from this
+ * class, so the web GUI can poll index progress during first-time indexing.
+ */
+export class CodeGraphStatusGateway extends TypertRemoteService {
+  static inject = ['codeGraph']
+
+  constructor(ctx: Context) {
+    super(ctx, 'codeGraphStatus')
+  }
+
+  /** Read the current index status snapshot. */
+  @Remote('status')
+  async status(): Promise<CodeGraphIndexStatus> {
+    const service = this.ctx.get('codeGraph') as CodeGraphService | undefined
+    if (service === undefined) throw new Error('codegraph service unavailable')
+    const workspace = service.currentWorkspace()
+    if (workspace === null) {
+      return {
+        initialized: false,
+        state: 'idle',
+        progress: { phase: 'idle', filesDone: 0, filesTotal: 0 },
+        stats: null,
+        lastIndexedAt: null,
+        lastError: null,
+        workspace: null,
+        indexDir: null,
+      }
+    }
+    return await service.status(workspace)
+  }
+}
+
+export type { CodeGraphSearchHit, CodeGraphImpact, CodeGraphImpactList, CodeGraphBridgeConfig, CodeGraphIndexStatus } from './service.ts'
 
 export const name = 'tool-codegraph'
 export const inject = ['tools']
@@ -51,6 +88,36 @@ function renderHit(hit: CodeGraphSearchHit): string {
   const signature = hit.signature === null ? '' : ` signature=${hit.signature}`
   const score = hit.score.toFixed(3)
   return `[${score}] ${location}${symbol}${signature}\n${hit.snippet}`
+}
+
+
+/** Render the index status snapshot as compact text for the model. */
+function renderStatus(status: CodeGraphIndexStatus): string {
+  const progress = status.progress
+  const pct = progress.filesTotal > 0
+    ? Math.round((progress.filesDone / progress.filesTotal) * 100)
+    : 0
+  const lines: string[] = []
+  switch (status.state) {
+    case 'indexing':
+      lines.push(`Indexing in progress: ${progress.filesDone}/${progress.filesTotal} files (${pct}%, phase ${progress.phase}).`)
+      lines.push('First index can take several minutes; retry codegraph_search shortly.')
+      break
+    case 'ready': {
+      const stats = status.stats
+      lines.push('Index ready.')
+      if (stats !== null) {
+        lines.push(`Covers ${stats.files} files, ${stats.chunks} chunks, ${stats.symbols} symbols.`)
+      }
+      break
+    }
+    case 'error':
+      lines.push(`Index failed: ${status.lastError ?? 'unknown error'}.`)
+      break
+    default:
+      lines.push('Index not built yet; first use builds it automatically.')
+  }
+  return lines.join('\n')
 }
 
 /**
@@ -115,6 +182,86 @@ export function apply(ctx: Context, config: Config): void {
         ...activeFile === undefined ? {} : { activeFile },
       })
       return { hits: hits.map(hit => ({ ...hit })) }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'codegraph_impact',
+    description:
+      'Analyze the blast radius of changing one symbol: every upstream caller and downstream '
+      + 'callee (full-depth call graph) plus the affected files. Use this BEFORE modifying a '
+      + 'function, class, or exported symbol to see how many files and call sites the change '
+      + 'touches, so you can update all references instead of breaking callers. Complements '
+      + 'codegraph_search relation queries, which only return the direct 1-hop neighbors; '
+      + 'impact walks the complete call graph.',
+    parameters: {
+      symbol: { type: 'string', required: true, description: 'Symbol name to analyze (bare name or dotted qualified name).' },
+    },
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => {
+        const payload = value as { impact?: unknown }
+        const impact = payload.impact as CodeGraphImpact | undefined
+        if (impact === undefined) return [{ type: 'text', text: 'Impact analysis unavailable.' }]
+        if (impact.resolved === null) {
+          return [{ type: 'text', text: 'Symbol not found in the call graph: ' + impact.symbol }]
+        }
+        const lines: string[] = []
+        lines.push(`Impact of changing ${impact.resolved}: ${impact.affectedCount} symbols across ${impact.affectedFiles.total} files.`)
+        const renderList = (label: string, list: CodeGraphImpactList): void => {
+          if (list.total === 0) return
+          const suffix = list.truncated === true ? ' ... and ' + String(list.total - list.items.length) + ' more' : ''
+          lines.push(label + ' (' + String(list.total) + '): ' + list.items.join(', ') + suffix)
+        }
+        renderList('Upstream callers', impact.upstream)
+        renderList('Downstream callees', impact.downstream)
+        renderList('Affected files', impact.affectedFiles)
+        return [{ type: 'text', text: lines.join('\n') }]
+      },
+    },
+    async execute(args, exec) {
+      const agent: Agent | undefined = exec.agent
+      if (agent === undefined) throw new Error('codegraph_impact requires an agent-backed session')
+      const workspace = agent.session.header.cwd
+      if (typeof workspace !== 'string' || workspace === '') {
+        throw new Error('codegraph_impact requires a session working directory')
+      }
+      const service = ctx.get('codeGraph') as CodeGraphService | undefined
+      if (service === undefined) throw new Error('codegraph service unavailable')
+      const impact = await service.impact(workspace, args.symbol)
+      return { impact: { ...impact } }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'codegraph_index_status',
+    description:
+      'Report the current codegraph index status: state (idle/indexing/ready/error), live '
+      + 'progress of the first full build (files done / total), and coverage stats of the last '
+      + 'completed index (files, chunks, symbols). Use this when codegraph_search returns an '
+      + '"index building" error or when the user asks about index progress. First index is slow '
+      + '(several minutes on a large workspace); this tool makes that wait observable.',
+    parameters: {},
+    output: {
+      schema: { type: 'json' },
+      render: (_args, value) => {
+        const payload = value as { status?: unknown }
+        const status = payload.status as CodeGraphIndexStatus | undefined
+        if (status === undefined) return [{ type: 'text', text: 'Index status unavailable.' }]
+        return [{ type: 'text', text: renderStatus(status) }]
+      },
+    },
+    async execute(_args, exec) {
+      const agent: Agent | undefined = exec.agent
+      if (agent === undefined) throw new Error('codegraph_index_status requires an agent-backed session')
+      const workspace = agent.session.header.cwd
+      if (typeof workspace !== 'string' || workspace === '') {
+        throw new Error('codegraph_index_status requires a session working directory')
+      }
+      const service = ctx.get('codeGraph') as CodeGraphService | undefined
+      if (service === undefined) throw new Error('codegraph service unavailable')
+      const status = await service.status(workspace)
+      return { status: { ...status } }
     },
   }))
 }
