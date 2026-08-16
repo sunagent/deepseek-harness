@@ -384,6 +384,29 @@ describe('tool-str-replace-editor', () => {
     expect(await readFile(ambiguous, 'utf8')).toBe('alpha\nbeta\nmiddle\nalpha\nbeta')
   })
 
+  it('suggests closest current lines when old_str is stale', async () => {
+    const { ctx, root, owner } = await setup()
+    const stale = join(root, 'stale.ts')
+    await writeFile(stale, [
+      'export function parseCommandLine(argv: string[]): Record<string, string> {',
+      '  const flags: Record<string, string> = {}',
+      '  return flags',
+      '}',
+    ].join('\n'))
+
+    const missing = await call(ctx, owner, {
+      command: 'str_replace',
+      path: stale,
+      old_str: 'export function parseInput(args: string[]): Record<string, string> {',
+      new_str: 'export function parseInput(args: string[]): Record<string, string> { // edited',
+    })
+    expect(missing.isError).toBe(true)
+    const message = text(missing)
+    expect(message).toContain('did not appear verbatim')
+    // The stale snippet names parseCommandLine; the hint must point at its line.
+    expect(message).toContain('L1: export function parseCommandLine')
+  })
+
   it('reports invalid commands or arguments without mutating files', async () => {
     const { ctx, root, owner } = await setup()
     const ambiguous = join(root, 'ambiguous.txt')
