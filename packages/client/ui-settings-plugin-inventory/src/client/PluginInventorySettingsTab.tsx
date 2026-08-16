@@ -10,6 +10,62 @@ import {
 } from './plugin-metadata.ts'
 import type { PluginInventoryLocaleKey } from './locales.ts'
 import css from './PluginInventorySettingsTab.module.css'
+/** One 16px linear category glyph (design: simple geometry, stroke currentColor). */
+const CATEGORY_ICONS: Record<PluginCategory, ReactNode> = {
+  core: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="3.5" y="3.5" width="9" height="9" rx="1" stroke="currentColor" strokeWidth="1.3" />
+      <rect x="6.5" y="6.5" width="3" height="3" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M5.5 3.5V1.6M8 3.5V1.6M10.5 3.5V1.6M5.5 14.4V12.5M8 14.4V12.5M10.5 14.4V12.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  ),
+  tools: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M2.6 4.8l2.9 2.9-2.9 2.9" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M7.6 12.2h5.8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  ),
+  skills: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M9.2 1.6L3.4 9h3.4l-.8 5.4 5.8-7.4H8.4L9.2 1.6Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+    </svg>
+  ),
+  goals: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.1" stroke="currentColor" strokeWidth="1.3" />
+      <circle cx="8" cy="8" r="3.1" stroke="currentColor" strokeWidth="1.3" />
+      <circle cx="8" cy="8" r="0.9" fill="currentColor" />
+    </svg>
+  ),
+  data: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <ellipse cx="8" cy="3.6" rx="5" ry="1.9" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M3 3.6v8.8c0 1 2.2 1.9 5 1.9s5-.9 5-1.9V3.6" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M3 8c0 1 2.2 1.9 5 1.9s5-.9 5-1.9" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
+  ),
+  host: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="3" y="2.5" width="10" height="11" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M5.4 5.4h5.2M5.4 8h5.2M5.4 10.6h2.6" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+      <circle cx="11.4" cy="10.6" r="0.9" fill="currentColor" />
+    </svg>
+  ),
+  ui: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2.5" y="3" width="11" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M2.5 6h11" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
+  ),
+  other: (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="4" cy="8" r="1.1" fill="currentColor" />
+      <circle cx="8" cy="8" r="1.1" fill="currentColor" />
+      <circle cx="12" cy="8" r="1.1" fill="currentColor" />
+    </svg>
+  ),
+}
+
 
 /** Registration-side Remote face used by the section. */
 export interface PluginInventorySettingsTabInjected {
@@ -87,6 +143,7 @@ export function PluginInventorySettingsTab({ list, t }: PluginInventorySettingsT
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<PluginInventoryEntry['entryId'] | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<PluginCategory>>(new Set())
+  const [categoryFilter, setCategoryFilter] = useState<PluginCategory | 'all'>('all')
   const [state, setState] = useState<ViewState>({ status: 'loading' })
 
   useEffect(() => {
@@ -101,9 +158,11 @@ export function PluginInventorySettingsTab({ list, t }: PluginInventorySettingsT
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const filteredEntries = useMemo(
     () => state.status === 'ready'
-      ? state.snapshot.entries.filter(entry => matches(entry, normalizedQuery, t))
+      ? state.snapshot.entries.filter(entry =>
+        matches(entry, normalizedQuery, t)
+        && (categoryFilter === 'all' || (metaOf(entry)?.category ?? 'other') === categoryFilter))
       : [],
-    [normalizedQuery, state, t],
+    [categoryFilter, normalizedQuery, state, t],
   )
 
   /** Filtered entries grouped by catalog category, in display order. */
@@ -166,6 +225,37 @@ export function PluginInventorySettingsTab({ list, t }: PluginInventorySettingsT
             <h3>{t('catalog')}</h3>
             <span data-plugin-count={filteredEntries.length}>{filteredEntries.length}</span>
           </div>
+          <div className={css.filters} role="group" aria-label={t('filterGroup')}>
+            <button
+              type="button"
+              className={css.filterChip}
+              data-active={categoryFilter === 'all' ? 'true' : undefined}
+              aria-pressed={categoryFilter === 'all'}
+              onClick={() => { setCategoryFilter('all') }}
+            >
+              {t('filterAll')}
+              <span className={css.filterCount}>{state.snapshot.entries.length}</span>
+            </button>
+            {CATEGORY_ORDER.map((category) => {
+              const count = state.snapshot.entries.filter(entry =>
+                (metaOf(entry)?.category ?? 'other') === category).length
+              if (count === 0) return null
+              return (
+                <button
+                  type="button"
+                  key={category}
+                  className={css.filterChip}
+                  data-active={categoryFilter === category ? 'true' : undefined}
+                  aria-pressed={categoryFilter === category}
+                  onClick={() => { setCategoryFilter(category) }}
+                >
+                  {CATEGORY_ICONS[category]}
+                  {t(`category.${category}`)}
+                  <span className={css.filterCount}>{count}</span>
+                </button>
+              )
+            })}
+          </div>
           {state.snapshot.entries.length === 0 ? <p className={css.status}>{t('empty')}</p> : null}
           {state.snapshot.entries.length > 0 && filteredEntries.length === 0
             ? <p className={css.status}>{t('emptySearch')}</p>
@@ -186,6 +276,7 @@ export function PluginInventorySettingsTab({ list, t }: PluginInventorySettingsT
                   aria-expanded={categoryOpen}
                   onClick={() => { toggleCategory(category) }}
                 >
+                  <span className={css.categoryIcon}>{CATEGORY_ICONS[category]}</span>
                   <h4 className={css.categoryTitle}>{categoryLabel}</h4>
                   <span className={css.categoryCount} data-category-count>{entries.length}</span>
                   <IconChevronDownOutline14 className={css.categoryChevron} size={12} aria-hidden="true" />
