@@ -45,6 +45,13 @@ None; the tool introduces no request-prefix changes.
 - Vector embeddings measurably rescue natural-language and cross-language queries that BM25 misses.
 - Embedding cost is the index-time bottleneck (1419 chunks + 491 code + 1419 doc vectors on CPU).
 - The bridge excludes `lib`/`dist` build output from indexing (the engine's hardcoded ignore list lacks them).
+- The bridge installs a three-tier weight shim at import time: the stock router only gives plain NL
+  queries graph-first weights (vector 0.05); the shim adds a middle tier (0.5/0.3/0.2) so semantic
+  retrieval participates in everyday NL searches (issue reports keep the stock 0.3/0.5/0.2).
+- End-to-end on the whole packages/ tree (graph+BM25, lib excluded): symbol queries hit exact
+  sources (`executeToolCalls` -> agent-loop/src/tool-calls.ts), Chinese NL works through the
+  engine's query enhancement (`如何读取配置文件` -> fs-local). With local vectors the weak spots
+  improve (`ZodType` -> zod-using sources, `sessionProjection` 0 -> hit, approval -> serviceAsk).
 
 ## Known Limitations and Deferred Work
 
