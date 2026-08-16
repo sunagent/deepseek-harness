@@ -62,8 +62,35 @@ def _limit_torch_threads(threads: int = 4) -> None:
         pass
 
 
+def _configure_cuda_memory() -> None:
+    """Bound the engine's GPU footprint so other models fit on the card.
+
+    Embedding peaks around 0.65GB plus the ~1.7GB model (measured on a
+    16GB card); the process-wide memory fraction caps the engine no
+    matter what the allocator does, and the allocator conf releases
+    cached blocks once usage crosses the threshold so idle residency
+    stays low instead of holding several GB. Tunable via
+    DSH_CODEGRAPH_GPU_MEM_FRACTION (default 0.4 = 40% of the card).
+    """
+    try:
+        import os as _os
+        # Must be set before the first torch import in this process.
+        _os.environ.setdefault(
+            "PYTORCH_CUDA_ALLOC_CONF",
+            "garbage_collection_threshold:0.5,max_split_size_mb:128",
+        )
+        import torch
+        if not torch.cuda.is_available():
+            return
+        fraction = float(_os.environ.get("DSH_CODEGRAPH_GPU_MEM_FRACTION", "0.4"))
+        torch.cuda.set_per_process_memory_fraction(fraction)
+    except Exception:  # noqa: BLE001 - GPU tuning is best-effort
+        pass
+
+
 _lower_process_priority()
 _limit_torch_threads()
+_configure_cuda_memory()
 
 
 def _to_dict(result: Any) -> dict:
