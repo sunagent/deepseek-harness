@@ -334,6 +334,10 @@ export function PluginInventorySettingsTab({ list, t }: PluginInventorySettingsT
                               <code className={css.entryValue} data-loader-entry>{entry.entryId}</code>
                               <dl className={css.details}>
                                 <div>
+                                  <dt>{t('detailLabel')}</dt>
+                                  <dd>{meta !== undefined ? t(meta.detail) : t('plugin.unknown.desc')}</dd>
+                                </div>
+                                <div>
                                   <dt>{t('configuration')}</dt>
                                   <dd>{configuration}</dd>
                                 </div>
