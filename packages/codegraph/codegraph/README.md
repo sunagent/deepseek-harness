@@ -52,6 +52,11 @@ None; the tool introduces no request-prefix changes.
   sources (`executeToolCalls` -> agent-loop/src/tool-calls.ts), Chinese NL works through the
   engine's query enhancement (`如何读取配置文件` -> fs-local). With local vectors the weak spots
   improve (`ZodType` -> zod-using sources, `sessionProjection` 0 -> hit, approval -> serviceAsk).
+- Real-task probes (local vectors + three-tier weights): all four landed exactly -
+  `permission.fullAccess rendered` -> presentation.ts knownPermissionLabel + PermissionSelect.tsx,
+  `trajectory translate injection` -> ui-trajectory index.ts apply + TrajectoryTable.tsx,
+  `plugin inventory grouped by category` -> PluginInventorySettingsTab.tsx toggleCategory,
+  `tool call timeout handling` -> guard/timeout-policy toolTimeoutResult.
 
 ## Known Limitations and Deferred Work
 
