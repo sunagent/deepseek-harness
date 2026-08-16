@@ -1,5 +1,6 @@
-// Loader-composition test: the guard is really wired into the tool registry,
-// records reads from the tools/result stream, and blocks unread edits.
+// REAL-composition test: the guard is wired into the tool registry through the
+// real Loader, records reads from the real tools/result stream, and blocks
+// unread edits through the real execute pipeline (guard denial before dispatch).
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +12,7 @@ import Include from '@deepseek-ai/cordis-plugin-include'
 import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { defineTool, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import * as EditGuard from '@deepseek-ai/dsh-edit-guard'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { CallId } from '@deepseek-ai/dsh-llm'
@@ -75,25 +76,116 @@ async function boot(): Promise<Context> {
   return ctx
 }
 
-describe('edit-guard loader composition', () => {
-  it('boots through the real Loader with the tool registry and guard mechanism', async () => {
-    const ctx = await boot()
-    // The tool registry and its guard registration surface are live after boot.
-    expect(typeof ctx.tools.guard).toBe('function')
-    // Emitting a successful read result through the real event stream must not
-    // throw; the guard's read tracking consumes it silently.
-    const value = agent(ctx)
-    const controller = new AbortController()
-    expect(() => {
-      ctx.emit('tools/result', {
-        callId: CallId('guard-read'),
-        rootCallId: CallId('guard-read'),
-        token: Symbol('execution') as ToolExecutionToken,
-        signal: controller.signal,
-        name: 'read',
-        arguments: { path: '/ws/unread.ts' },
-        agent: value,
-      }, { isError: false, value: null, content: [] })
-    }).not.toThrow()
+/** Call a stub tool through the real registry pipeline (guard included). */
+function call(ctx: Context, owner: Agent, name: string, args: Record<string, unknown>): Promise<ToolExecutionResult> {
+  return ctx.tools.execute({
+    signal: new AbortController().signal,
+    callId: CallId(`loader-${name}-${Math.random().toString(36).slice(2)}`),
+    name,
+    arguments: args,
+    agent: owner,
   })
+}
+
+function text(result: ToolExecutionResult): string {
+  return result.content.filter(block => block.type === 'text').map(block => block.text).join('')
+}
+
+describe('edit-guard real Loader composition through cordis.yml', () => {
+  it('denies str_replace on an unread file and allows it after a successful read', async () => {
+    const ctx = await boot()
+    // Stub tools that only exist to carry the guard's name checks.
+    ctx.tools.register(defineTool({
+      name: 'read',
+      description: 'Read a file.',
+      parameters: { path: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'object', additionalProperties: false, properties: { content: { type: 'string', required: true } } },
+        render: (_args, value) => [{ type: 'text', text: value.content }],
+      },
+      execute: async () => ({ content: 'file body' }),
+    }))
+    ctx.tools.register(defineTool({
+      name: 'str_replace_editor',
+      description: 'Edit a file with str_replace/insert/view.',
+      parameters: { command: { type: 'string', required: true }, path: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'object', additionalProperties: false, properties: { ok: { type: 'boolean', required: true } } },
+        render: (_args, value) => [{ type: 'text', text: value.ok ? 'edited' : 'failed' }],
+      },
+      execute: async () => ({ ok: true }),
+    }))
+
+    const owner = agent(ctx)
+    const editArgs = { command: 'str_replace', path: '/ws/l1.ts', old_str: 'a', new_str: 'b' }
+
+    // Unread: the guard denies before dispatch, so the stub never runs.
+    const denied = await call(ctx, owner, 'str_replace_editor', editArgs)
+    expect(denied.isError).toBe(true)
+    expect(text(denied)).toContain('without reading it first')
+    expect(text(denied)).toContain('/ws/l1.ts')
+
+    // A successful read through the real pipeline records evidence...
+    const read = await call(ctx, owner, 'read', { path: '/ws/l1.ts' })
+    expect(read.isError).toBe(false)
+    // ...and the same edit now dispatches to the stub.
+    const allowed = await call(ctx, owner, 'str_replace_editor', editArgs)
+    expect(allowed.isError).toBe(false)
+    expect(text(allowed)).toBe('edited')
+  }, 30_000)
+
+  it('does not count a failed read as evidence', async () => {
+    const ctx = await boot()
+    ctx.tools.register(defineTool({
+      name: 'read',
+      description: 'Read a file.',
+      parameters: { path: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'object', additionalProperties: false, properties: { content: { type: 'string', required: true } } },
+        render: (_args, value) => [{ type: 'text', text: value.content }],
+      },
+      execute: async () => { throw new Error('no such file') },
+    }))
+    ctx.tools.register(defineTool({
+      name: 'str_replace_editor',
+      description: 'Edit a file with str_replace/insert/view.',
+      parameters: { command: { type: 'string', required: true }, path: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'object', additionalProperties: false, properties: { ok: { type: 'boolean', required: true } } },
+        render: (_args, value) => [{ type: 'text', text: value.ok ? 'edited' : 'failed' }],
+      },
+      execute: async () => ({ ok: true }),
+    }))
+
+    const owner = agent(ctx)
+    const failed = await call(ctx, owner, 'read', { path: '/ws/l2.ts' })
+    expect(failed.isError).toBe(true)
+    const denied = await call(ctx, owner, 'str_replace_editor', {
+      command: 'str_replace', path: '/ws/l2.ts', old_str: 'a', new_str: 'b',
+    })
+    expect(denied.isError).toBe(true)
+    expect(text(denied)).toContain('without reading it first')
+  }, 30_000)
+
+  it('treats a str_replace_editor view as read evidence for an insert', async () => {
+    const ctx = await boot()
+    ctx.tools.register(defineTool({
+      name: 'str_replace_editor',
+      description: 'Edit a file with str_replace/insert/view.',
+      parameters: { command: { type: 'string', required: true }, path: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'object', additionalProperties: false, properties: { ok: { type: 'boolean', required: true } } },
+        render: (_args, value) => [{ type: 'text', text: value.ok ? 'edited' : 'failed' }],
+      },
+      execute: async () => ({ ok: true }),
+    }))
+
+    const owner = agent(ctx)
+    const viewed = await call(ctx, owner, 'str_replace_editor', { command: 'view', path: '/ws/l3.ts' })
+    expect(viewed.isError).toBe(false)
+    const inserted = await call(ctx, owner, 'str_replace_editor', {
+      command: 'insert', path: '/ws/l3.ts', insert_line: 1, new_str: 'z',
+    })
+    expect(inserted.isError).toBe(false)
+  }, 30_000)
 })
