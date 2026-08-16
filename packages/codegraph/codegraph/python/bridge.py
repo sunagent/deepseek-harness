@@ -471,11 +471,23 @@ class Bridge:
             # reasons about bare symbol names, so strip the path prefix.
             return name.rsplit(".", 1)[-1]
 
-        def _cap(items: list, limit: int = 50) -> dict:
+        def _cap_symbols(items: list, limit: int = 50) -> dict:
             short = [_short(item) for item in items]
             if len(short) <= limit:
                 return {"items": short, "total": len(short)}
             return {"items": short[:limit], "total": len(short), "truncated": True}
+
+        def _cap_files(items: list, limit: int = 50) -> dict:
+            root = self._workspace or ""
+            rel = []
+            for item in items:
+                p = str(item)
+                if root and p.startswith(root):
+                    p = p[len(root):].lstrip("/\\")
+                rel.append(p)
+            if len(rel) <= limit:
+                return {"items": rel, "total": len(rel)}
+            return {"items": rel[:limit], "total": len(rel), "truncated": True}
 
         direct = {"callers": [], "callees": []}
         try:
@@ -488,9 +500,9 @@ class Bridge:
         return {
             "symbol": data.get("symbol", resolved),
             "resolved": resolved,
-            "directCallers": _cap([c.symbol_name if getattr(c, "symbol_name", None) else str(c) for c in direct["callers"]]),
-            "directCallees": _cap([c.symbol_name if getattr(c, "symbol_name", None) else str(c) for c in direct["callees"]]),
-            "affectedFiles": _cap(data.get("affected_files", [])),
+            "directCallers": _cap_symbols([c.symbol_name if getattr(c, "symbol_name", None) else str(c) for c in direct["callers"]]),
+            "directCallees": _cap_symbols([c.symbol_name if getattr(c, "symbol_name", None) else str(c) for c in direct["callees"]]),
+            "affectedFiles": _cap_files(data.get("affected_files", [])),
             "affectedCount": data.get("affected_count", 0),
         }
 
