@@ -71,6 +71,12 @@ def _install_engine_patches() -> bool:
     try:
         import codegraph_rag.indexer as _indexer
         _indexer._IGNORE_DIRS.update({"lib", "dist", "out", "coverage"})
+        # Self-isolation: this package's own sources sit under packages/ and
+        # would be indexed into the workspace, so queries for symbol names that
+        # appear in the bridge's patch strings hit the bridge itself first
+        # (verified in the 20-task run: sessionProjection -> bridge.py).
+        import pathlib as _pathlib
+        _indexer._IGNORE_DIRS.add(_pathlib.Path(__file__).resolve().parent.parent.name)
         # Test directories dominate early results for NL queries (verified in
         # end-to-end runs); exclude them by default, opt back in via env.
         import os as _os
@@ -129,6 +135,27 @@ def _install_engine_patches() -> bool:
                 if resolved is not None:
                     hits = self._graph_engine.callees(resolved, depth=1)
                     if hits:
+                        # Cross-package same-name guard: the call graph can
+                        # resolve a bare call (JSON.parse, parse(...)) onto a
+                        # same-named node in another package; callee answers
+                        # that live entirely outside the queried symbol's own
+                        # package are treated as noise and dropped (verified:
+                        # parseArguments -> api/gateway parse).
+                        sym_file = None
+                        try:
+                            rows = self._storage.search_symbols_fts(symbol, limit=1)
+                            if rows:
+                                sym_file = rows[0][1]
+                        except Exception:  # noqa: BLE001 - engine internals
+                            sym_file = None
+                        if sym_file is not None:
+                            import os as _os2
+                            pkg_root = _os2.path.dirname(sym_file)
+                            kept = [h for h in hits if _os2.path.dirname(h.file_path) == pkg_root
+                                    or h.file_path.startswith(pkg_root + _os2.sep)]
+                            if kept:
+                                return kept[:top_k]
+                            return None  # all cross-package: likely noise
                         return hits[:top_k]
                 return None
             return None
