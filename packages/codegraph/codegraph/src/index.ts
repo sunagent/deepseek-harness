@@ -74,20 +74,28 @@ export function apply(ctx: Context, config: Config): void {
     description:
       'Search the current workspace codebase by symbol, natural language, or call-graph relation. '
       + 'Combines symbol/call-graph structure with BM25 text retrieval (and local embeddings when configured). '
-      + 'Use it to locate function/class definitions, find callers or callees of a symbol, or answer '
-      + '"where is the code that does X" questions that plain grep cannot answer semantically. '
-      + 'Returns ranked hits with file path, line number, symbol, signature, and a code snippet.',
+      + 'Use it to locate function/class definitions or answer "where is the code that does X" questions '
+      + 'that plain grep cannot answer semantically. Returns ranked hits with file path, line number, symbol, '
+      + 'signature, and a code snippet. '
+      + 'RELATION QUERIES: to find who calls a function, ask exactly "callers of <symbol>" or "who calls <symbol>" '
+      + '(returns the actual callers, not the definition). To find what a function calls, ask "what does <symbol> call" '
+      + 'or "callees of <symbol>". Before modifying a function, always query its callers first to avoid breaking call sites.',
     parameters: {
-      query: { type: 'string', required: true, description: 'Symbol name, natural-language description, or code fragment to search for.' },
+      query: { type: 'string', required: true, description: 'Symbol name, natural-language description, code fragment, or a relation phrase like "callers of <symbol>" / "who calls <symbol>" / "what does <symbol> call".' },
       topK: { type: 'number', description: 'Maximum hits to return (default 10, max 50).' },
       activeFile: { type: 'string', description: 'Relative path of the file currently being edited, to bias results toward it.' },
     },
     output: {
       schema: { type: 'json' },
-      render: (_args, value) => {
-        const hits = Array.isArray(value) ? value as unknown as CodeGraphSearchHit[] : []
+      render: (args, value) => {
+        const payload = value as { hits?: unknown }
+        const hits = Array.isArray(payload.hits)
+          ? payload.hits as unknown as CodeGraphSearchHit[]
+          : []
         if (hits.length === 0) return [{ type: 'text', text: 'No matching code found.' }]
-        return [{ type: 'text', text: hits.map(renderHit).join('\n\n') }]
+        const isRelation = /(?:who calls|callers? of|what does .* call|callees? of)/i.test(args.query)
+        const header = isRelation ? 'RELATION HITS (callers/callees):\n' : ''
+        return [{ type: 'text', text: header + hits.map(renderHit).join('\n\n') }]
       },
     },
     async execute(args, exec) {
