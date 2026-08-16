@@ -52,6 +52,10 @@ None; the tool introduces no request-prefix changes.
   sources (`executeToolCalls` -> agent-loop/src/tool-calls.ts), Chinese NL works through the
   engine's query enhancement (`如何读取配置文件` -> fs-local). With local vectors the weak spots
   improve (`ZodType` -> zod-using sources, `sessionProjection` 0 -> hit, approval -> serviceAsk).
+- Relation queries route straight to the call graph: `who calls executeToolCalls` now returns
+  the actual caller (`agent-loop/src/agent.ts step`) instead of the definition; the engine's
+  stock pipeline only folded 1-hop neighbors into symbol results.
+- The plain-NL middle weight tier is tunable via `DSH_CODEGRAPH_NL_WEIGHTS` (default 0.5,0.3,0.2).
 - Real-task probes (local vectors + three-tier weights): all four landed exactly -
   `permission.fullAccess rendered` -> presentation.ts knownPermissionLabel + PermissionSelect.tsx,
   `trajectory translate injection` -> ui-trajectory index.ts apply + TrajectoryTable.tsx,

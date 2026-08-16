@@ -32,6 +32,13 @@ def _to_dict(result: Any) -> dict:
     }
 
 
+import os as _os
+
+_NL_MIDDLE_WEIGHTS = tuple(
+    float(part) for part in _os.environ.get("DSH_CODEGRAPH_NL_WEIGHTS", "0.5,0.3,0.2").split(",")
+)
+
+
 def _nl_aware_dynamic_weights(engine, query: str):
     """Three-tier fusion weights.
 
@@ -45,7 +52,7 @@ def _nl_aware_dynamic_weights(engine, query: str):
     if engine._detect_query_profile(query) == "issue":
         return (0.3, 0.5, 0.2)          # issue/bug report: vector-heavy
     if engine._detect_query_type(query) == "nl":
-        return (0.5, 0.3, 0.2)          # plain NL: vector-weighted middle ground
+        return _NL_MIDDLE_WEIGHTS        # plain NL: vector-weighted middle ground (env-tunable)
     return (0.9, 0.05, 0.05)            # code/function-memory: graph-first
 
 
@@ -71,21 +78,64 @@ def _install_engine_patches() -> bool:
             _indexer._IGNORE_DIRS.update({"tests", "test", "__tests__", "__test__"})
         import codegraph_rag.search as _search
         _search.SearchEngine._get_dynamic_weights = _nl_aware_dynamic_weights
+        import re as _relation_re
+
+        _RELATION_CALLERS = _relation_re.compile(
+            r"(?:who\s+calls?|callers?\s+of|referenced\s+by)\s+([A-Za-z_][A-Za-z0-9_]*)",
+            _relation_re.IGNORECASE,
+        )
+        _RELATION_CALLEES = _relation_re.compile(
+            r"(?:callees?\s+of|what\s+does\s+([A-Za-z_][A-Za-z0-9_]*)\s+call)",
+            _relation_re.IGNORECASE,
+        )
+
+        def _relation_results(self, query: str, top_k: int):
+            """Route explicit relation queries straight to the call graph.
+
+            The engine's stock pipeline only folds 1-hop neighbors into symbol
+            results; a "who calls X" query therefore ranks the definition
+            itself first. Directing the intent to callers()/callees() returns
+            the actual relation owners.
+            """
+            match = _RELATION_CALLERS.search(query)
+            if match:
+                hits = self._graph_engine.callers(match.group(1), depth=1)
+                if hits:
+                    return hits[:top_k]
+            match = _RELATION_CALLEES.search(query)
+            if match:
+                hits = self._graph_engine.callees(match.group(1), depth=1)
+                if hits:
+                    return hits[:top_k]
+            return None
+
         _original_search = _search.SearchEngine.search
+
+        def _relation_aware_search(self, query: str, **kwargs):
+            top_k = kwargs.get("top_k") or self._config.search.default_top_k
+            direct = _relation_results(self, query, top_k)
+            if direct is not None:
+                return direct
+            return _normalized_search(self, query, **kwargs)
+
+        _search.SearchEngine.search = _relation_aware_search
 
         def _normalized_search(self, query: str, **kwargs):
             # camelCase/PascalCase words inside multi-word queries match poorly
-            # in BM25; split them into space-separated terms. A single
-            # identifier (executeToolCalls) stays untouched: splitting it
-            # degrades the exact-symbol path (verified in end-to-end runs).
+            # in BM25; append their space-separated terms while KEEPING the
+            # original tokens: the graph channel extracts symbols from the
+            # query text, so a relation query like "who calls executeToolCalls"
+            # must still carry the intact identifier (verified end-to-end).
             import re as _re
             if _re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", query.strip()):
                 return _original_search(self, query, **kwargs)
-            normalized = _re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", query)
-            normalized = _re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", normalized)
-            return _original_search(self, normalized, **kwargs)
+            augmented = query
+            for token in _re.findall(r"[a-z0-9]+(?:[A-Z][a-z0-9]+)+", query):
+                split = _re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", token)
+                if split != token:
+                    augmented += " " + split
+            return _original_search(self, augmented, **kwargs)
 
-        _search.SearchEngine.search = _normalized_search
         return True
     except Exception as error:  # noqa: BLE001 - engine absent: keep the bridge loadable
         print(f"[codegraph bridge] engine patches not applied: {error}", file=sys.stderr)
