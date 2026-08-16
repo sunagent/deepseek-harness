@@ -576,6 +576,7 @@ class WorkspaceEngine:
         self.last_reindexed_at: float | None = None
         self.last_used = time.time()
         self._lock = threading.RLock()
+        self._last_discover_check = 0.0
 
     def touch(self) -> None:
         self.last_used = time.time()
@@ -588,6 +589,52 @@ class WorkspaceEngine:
             self.rag.indexer._bridge_progress = self.progress
             self.rag.indexer._bridge_progress_lock = self._lock
         return self.rag
+
+    def _db_stats(self) -> dict:
+        """Live coverage counts straight from the index DB.
+
+        Full-build stats go stale once single-file reindexes land; the status
+        snapshot therefore reports the database's current counts (files,
+        chunks, symbols, calls). Cheap COUNTs on an idle connection.
+        """
+        try:
+            conn = self.rag.indexer._storage._conn
+            files = conn.execute("SELECT COUNT(DISTINCT file_path) FROM chunks").fetchone()[0]
+            chunks = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            symbols = conn.execute("SELECT COUNT(*) FROM symbols").fetchone()[0]
+            calls = conn.execute("SELECT COUNT(*) FROM bridge_calls").fetchone()[0]
+            return {"files": files, "chunks": chunks, "symbols": symbols, "calls": calls}
+        except Exception:  # noqa: BLE001 - stats degrade to the build snapshot
+            return {}
+
+    def _maybe_discover_new_files(self) -> None:
+        """Index files that appeared since the last full build (throttled).
+
+        A full build only discovers what existed at build time; files added
+        afterwards (a freshly cloned project, a new directory) would stay
+        invisible forever unless edited. Re-scan the workspace on a slow
+        cadence and reindex every file the DB does not know yet, so new
+        projects enter the index within the throttle window. Skipped
+        directories (self-isolation, tests, build dirs) stay skipped via
+        _is_ignored_path.
+        """
+        now = time.time()
+        if now - self._last_discover_check < 60 or self.rag is None:
+            return
+        self._last_discover_check = now
+        try:
+            indexer = self.rag.indexer
+            known = set(indexer._storage.list_indexed_files())
+            for candidate in indexer._discover_files(self.workspace):
+                key = str(candidate)
+                if key in known:
+                    continue
+                if _is_ignored_path(key):
+                    continue
+                self.rag.reindex_file(key)
+                self.reindex_count += 1
+        except Exception:  # noqa: BLE001 - discovery must never break status
+            pass
 
     def start_index(self) -> None:
         """Start a full index on a background thread unless one is running."""
@@ -657,6 +704,13 @@ class WorkspaceEngine:
                     "codeEmbeddings": stats.get("code_embeddings", 0),
                     "docEmbeddings": stats.get("doc_embeddings", 0),
                 }
+                # Live DB counts reflect single-file reindexes since the last
+                # full build; the build snapshot alone goes stale (a project
+                # that arrived after the build would read 0 files forever).
+                if self.rag is not None:
+                    live = self._db_stats()
+                    if live:
+                        stats.update(live)
             return {
                 "initialized": self.rag is not None,
                 "state": self.state,
@@ -751,6 +805,9 @@ class Bridge:
             return {"started": True}
         if method == "status":
             engine = self._resolve_engine(params)
+            # Files that appeared since the last full build (a project cloned
+            # into an empty workspace, a new directory) enter the index here.
+            engine._maybe_discover_new_files()
             # Ambient warm-start: any status read kicks off the first build, so
             # a cold index cannot strand a search behind a trigger nobody knows
             # about. The state flips to "indexing" synchronously, so the very
