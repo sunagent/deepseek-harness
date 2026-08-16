@@ -8,7 +8,6 @@
  * view's only state channel; the view never talks to the Remote itself.
  */
 
-import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-runtime/client'
 import type { ClientRemote } from '@deepseek-ai/dsh-api-remotes/client'
@@ -42,21 +41,29 @@ const SETTLED_POLL_MS = 30000
  * in the plugin fiber, so accessing the guarded `remote` proxy is allowed.
  * A raw `setInterval` callback runs outside any fiber and the Cordis Guard
  * rejects the Remote access, which surfaced as a permanent "bridge
- * unavailable" error on the card.
+ * unavailable" error on the card. The schedule function is injected by the
+ * plugin so the controller never touches the timer service's Context merge.
  */
 export class CodeGraphCardController {
   private readonly store: SnapshotStore<CodeGraphCardState> = createSnapshotStore<CodeGraphCardState>({ status: 'loading' })
-  private readonly ctx: ClientContext
   private cancelNext: () => void = () => {}
 
   /**
-   * @param ctx - owning client context; its timer service drives the polls.
    * @param remote - the client Remote face carrying the codeGraphStatus namespace.
+   * @param schedule - timer-service scheduler; returns the disposer for one poll.
    */
-  constructor(ctx: ClientContext, private readonly remote: ClientRemote) {
-    this.ctx = ctx
+  constructor(
+    private readonly remote: ClientRemote,
+    schedule: (callback: () => void, delay: number) => () => void,
+  ) {
+    this.schedule = (delay) => {
+      this.cancelNext = schedule(() => { void this.refresh() }, delay)
+    }
     void this.refresh()
   }
+
+  /** Chain the next poll through the injected scheduler. */
+  private schedule: (delay: number) => void = () => {}
 
   /** Poll once and schedule the next poll at the cadence the state calls for. */
   private async refresh(): Promise<void> {
@@ -86,11 +93,6 @@ export class CodeGraphCardController {
       this.store.set({ status: 'error' })
       this.schedule(POLL_MS)
     }
-  }
-
-  /** Chain the next poll through the timer service (fiber-preserving). */
-  private schedule(delay: number): void {
-    this.cancelNext = this.ctx.timeout(() => { void this.refresh() }, delay)
   }
 
   /** Release the pending poll timer (plugin teardown). */

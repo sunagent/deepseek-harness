@@ -1,7 +1,8 @@
 /**
- * CodeGraphCardController: polls the codeGraphStatus Remote while an index is
- * building, then stops. These specs pin the snapshot transitions and the
- * stop-on-settle behavior.
+ * CodeGraphCardController: polls the codeGraphStatus Remote fast while an
+ * index is building, then settles into a low-frequency refresh once the index
+ * is ready. These specs pin the snapshot transitions, the cadence switch, and
+ * the dispose behavior.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CodeGraphIndexStatus } from '@deepseek-ai/dsh-codegraph/types'
@@ -16,6 +17,11 @@ const indexing = (overrides: Partial<CodeGraphIndexStatus> = {}): CodeGraphIndex
   lastError: null,
   workspace: 'w',
   indexDir: 'd',
+  embeddingProvider: 'local',
+  modelName: 'm',
+  reindexCount: 0,
+  lastReindexedAt: null,
+  alive: true,
   ...overrides,
 })
 
@@ -28,6 +34,11 @@ const ready = (overrides: Partial<CodeGraphIndexStatus> = {}): CodeGraphIndexSta
   lastError: null,
   workspace: 'w',
   indexDir: 'd',
+  embeddingProvider: 'local',
+  modelName: 'm',
+  reindexCount: 0,
+  lastReindexedAt: null,
+  alive: true,
   ...overrides,
 })
 
@@ -54,13 +65,31 @@ function fakeRemote(script: Script = {}) {
   return { remote, calls }
 }
 
+/** Scheduler over vi fake timers; mirrors the timer-service disposer contract. */
+function fakeSchedule() {
+  const disposers: Array<() => void> = []
+  const schedule = (callback: () => void, delay: number): (() => void) => {
+    const id = setTimeout(callback, delay)
+    const dispose = (): void => { clearTimeout(id) }
+    disposers.push(dispose)
+    return dispose
+  }
+  return { schedule, disposers }
+}
+
+function makeController(script: Script = {}) {
+  const { remote, calls } = fakeRemote(script)
+  const { schedule } = fakeSchedule()
+  const controller = new CodeGraphCardController(remote, schedule)
+  return { controller, calls }
+}
+
 describe('CodeGraphCardController', () => {
   afterEach(() => { vi.useRealTimers() })
 
   it('starts loading, then publishes the first status snapshot', async () => {
     vi.useFakeTimers()
-    const { remote, calls } = fakeRemote({ status: () => Promise.resolve(indexing()) })
-    const controller = new CodeGraphCardController(remote)
+    const { controller, calls } = makeController({ status: () => Promise.resolve(indexing()) })
     expect(controller.inject().hooks.codeGraphCard.getSnapshot()).toEqual({ status: 'loading' })
 
     await vi.advanceTimersByTimeAsync(0)
@@ -71,11 +100,10 @@ describe('CodeGraphCardController', () => {
     expect(calls).toEqual([{ method: 'status' }])
   })
 
-  it('keeps polling while indexing', async () => {
+  it('keeps polling every 2s while indexing', async () => {
     vi.useFakeTimers()
     let answer = indexing()
-    const { remote, calls } = fakeRemote({ status: () => Promise.resolve(answer) })
-    const controller = new CodeGraphCardController(remote)
+    const { controller, calls } = makeController({ status: () => Promise.resolve(answer) })
 
     await vi.advanceTimersByTimeAsync(0)
     answer = indexing({ progress: { phase: 'parse', filesDone: 7, filesTotal: 10 } })
@@ -87,36 +115,45 @@ describe('CodeGraphCardController', () => {
     })
   })
 
-  it('stops polling once the index is ready', async () => {
+  it('settles to a 30s refresh once the index is ready', async () => {
     vi.useFakeTimers()
     let answer = indexing()
-    const { remote, calls } = fakeRemote({ status: () => Promise.resolve(answer) })
-    const controller = new CodeGraphCardController(remote)
+    const { controller, calls } = makeController({ status: () => Promise.resolve(answer) })
 
     await vi.advanceTimersByTimeAsync(0)
     answer = ready()
     await vi.advanceTimersByTimeAsync(2000)
-    const settledCalls = calls.length
-    await vi.advanceTimersByTimeAsync(10_000)
-    expect(calls).toHaveLength(settledCalls)
+    const fastCalls = calls.length
+    // No fast poll while settled: the next tick is the 30s cadence.
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(calls).toHaveLength(fastCalls)
+    await vi.advanceTimersByTimeAsync(28000)
+    expect(calls).toHaveLength(fastCalls + 1)
     expect(controller.inject().hooks.codeGraphCard.getSnapshot()).toEqual({ status: 'ready', index: ready() })
   })
 
   it('publishes error when the Remote fails', async () => {
     vi.useFakeTimers()
-    const { remote } = fakeRemote({
+    const { controller } = makeController({
       status: () => Promise.resolve({ ok: false, error: { code: 'x', message: 'boom' } }),
     })
-    const controller = new CodeGraphCardController(remote)
     await vi.advanceTimersByTimeAsync(0)
     expect(controller.inject().hooks.codeGraphCard.getSnapshot()).toEqual({ status: 'error' })
   })
 
   it('publishes error when the Remote rejects', async () => {
     vi.useFakeTimers()
-    const { remote } = fakeRemote({ status: () => Promise.reject(new Error('down')) })
-    const controller = new CodeGraphCardController(remote)
+    const { controller } = makeController({ status: () => Promise.reject(new Error('down')) })
     await vi.advanceTimersByTimeAsync(0)
     expect(controller.inject().hooks.codeGraphCard.getSnapshot()).toEqual({ status: 'error' })
+  })
+
+  it('stops polling after dispose', async () => {
+    vi.useFakeTimers()
+    const { controller, calls } = makeController({ status: () => Promise.resolve(indexing()) })
+    await vi.advanceTimersByTimeAsync(0)
+    controller.dispose()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(calls).toHaveLength(1)
   })
 })

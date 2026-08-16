@@ -70,7 +70,9 @@ export function apply(ctx: ClientContext): void {
   const bash = new BashCardController(ctx.settingsScope.bind({ namespace: SHELL_NS }))
   const agentLoop = new AgentLoopCardController(ctx.settingsScope.bind({ namespace: AGENT_LOOP_NS }))
   const webSearch = new WebSearchCardController(ctx.settingsScope.bind({ namespace: WEB_SEARCH_NS }), api)
-  const codeGraph = new CodeGraphCardController(ctx, ctx.remote)
+  const timer = ctx.get('timer') as { interval(callback: () => void, delay: number): () => void } | undefined
+  if (timer === undefined) throw new Error('ui-settings-plugins: timer service is unavailable')
+  const codeGraph = new CodeGraphCardController(ctx.remote, (callback, delay) => timer.interval(callback, delay))
   ctx.effect(() => () => { codeGraph.dispose() }, 'ui-settings-plugins: codegraph polling')
 
   // The credential a card reports is not part of any settings section, so its
