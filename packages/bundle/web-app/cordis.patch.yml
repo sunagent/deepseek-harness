@@ -102,6 +102,10 @@
       config:
         pythonPath: !!js process.env.DSH_CODEGRAPH_PYTHON ?? 'F:\\新建文件夹\\deer-flow-main\\backend\\.venv\\Scripts\\python.exe'
         sourcePath: !!js process.env.DSH_CODEGRAPH_SOURCE ?? 'F:\\新建文件夹\\deer-flow-main\\backend\\packages\\harness'
+        # Semantic retrieval on by default; a missing model degrades safely to
+        # graph+BM25 (the engine's provider factory returns None on failure).
+        embeddingProvider: !!js process.env.DSH_CODEGRAPH_EMBEDDING ?? 'local'
+        modelName: !!js process.env.DSH_CODEGRAPH_MODEL ?? 'F:\\codex-cache\\jina-model-ms'
 
     # The API gateway: the transport-agnostic dispatch face every client shape
     # shares. The base layer's agent-default-model service owns the default model.
