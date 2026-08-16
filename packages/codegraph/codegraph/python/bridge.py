@@ -3,14 +3,18 @@
 
 Line-delimited JSON over stdin/stdout: request lines {"id", "method",
 "params"} in, response lines {"id", "result" | "error"} out. One persistent
-CodeGraphRAG instance per workspace; the host spawns this script through the
-configured python interpreter and manages its lifecycle.
+bridge process serves MANY workspaces: each workspace gets its own engine
+instance, index thread, and status bookkeeping, so switching projects never
+tears down another project's engine or progress. Embedding models are shared
+process-wide (one provider instance, lock-serialized) so N workspaces do not
+load the model N times.
 
-Methods: ping / init / index / reindex / search / status / close.
-
-Indexing runs on a background thread so `status` can report progress while a
-first full build is in flight; search requests during an index raise a clear
-error instead of blocking the whole bridge.
+Methods: ping / init / index / reindex / search / status / impact / close.
+Every workspace-scoped method takes a `workspace` param (init also takes
+indexDir / provider / modelName). Indexing runs on a background thread per
+workspace so `status` can report progress while a first full build is in
+flight; search requests during an index raise a clear error instead of
+blocking the bridge.
 """
 
 from __future__ import annotations
@@ -217,18 +221,68 @@ def _install_engine_patches() -> bool:
 
 
 _ENGINE_PATCHED = _install_engine_patches()
-# ── index progress & status (shared with the background index thread) ──
 
-_PROGRESS_LOCK = threading.Lock()
-_PROGRESS: dict = {
-    "phase": "idle",          # discover | parse | embed | done
-    "files_done": 0,
-    "files_total": 0,
-}
-_INDEX_STATE = "idle"         # idle | indexing | ready | error
-_LAST_STATS: dict | None = None
-_LAST_INDEXED_AT: float | None = None
-_INDEX_ERROR: str | None = None
+
+# ── shared embedding provider (one model instance per process) ──
+
+_SHARED_PROVIDER_STATE = {"key": None, "provider": None, "lock": threading.Lock()}
+
+
+def _install_shared_provider_patch() -> bool:
+    """Share ONE embedding provider across every workspace engine.
+
+    Each engine constructs its own EmbeddingCache via create_provider, and a
+    fresh provider reloads the model — memory per workspace. This patch
+    replaces the factory with a process-wide singleton (keyed by provider +
+    model) wrapped in a lock, because workspace engines embed from their own
+    index threads.
+    """
+    try:
+        import codegraph_rag.embedding as _embedding
+
+        class _LockedProvider:
+            def __init__(self, inner: Any) -> None:
+                self._inner = inner
+                self._lock = threading.Lock()
+
+            @property
+            def dimension(self) -> int:
+                return self._inner.dimension
+
+            def embed(self, text: str):
+                with self._lock:
+                    return self._inner.embed(text)
+
+            def embed_batch(self, texts: list[str]):
+                with self._lock:
+                    return self._inner.embed_batch(texts)
+
+        _orig_create = _embedding.create_provider
+
+        def _shared_create(config):
+            if config.provider is None:
+                return None
+            key = (config.provider, config.model_name)
+            with _SHARED_PROVIDER_STATE["lock"]:
+                if _SHARED_PROVIDER_STATE["key"] != key:
+                    inner = _orig_create(config)
+                    _SHARED_PROVIDER_STATE["provider"] = _LockedProvider(inner) if inner is not None else None
+                    _SHARED_PROVIDER_STATE["key"] = key
+                return _SHARED_PROVIDER_STATE["provider"]
+
+        _embedding.create_provider = _shared_create
+        # The engine binds `create_provider` by name at import time
+        # (`from .embedding import create_provider`), so the shared factory must
+        # also replace the binding the indexer actually calls.
+        import codegraph_rag.indexer as _indexer
+        _indexer.create_provider = _shared_create
+        return True
+    except Exception as error:  # noqa: BLE001 - engine absent: keep the bridge loadable
+        print(f"[codegraph bridge] shared provider patch not applied: {error}", file=sys.stderr)
+        return False
+
+
+_SHARED_PROVIDER_PATCHED = _install_shared_provider_patch()
 
 
 def _install_progress_patches() -> bool:
@@ -236,7 +290,9 @@ def _install_progress_patches() -> bool:
 
     The engine's index_workspace loops discover -> parse each file -> embed
     batches; wrapping its per-file hook and batch embedder lets status requests
-    report live progress during the first (slow) full build.
+    report live progress during the first (slow) full build. Progress is stored
+    ON THE INDEXER INSTANCE (set by WorkspaceEngine.load_rag), so parallel
+    builds in different workspaces never overwrite each other's numbers.
     """
     try:
         import codegraph_rag.indexer as _indexer
@@ -245,10 +301,15 @@ def _install_progress_patches() -> bool:
 
         def _tracked_discover(self, root):
             files = _orig_discover(self, root)
-            with _PROGRESS_LOCK:
-                _PROGRESS["phase"] = "discover"
-                _PROGRESS["files_total"] = len(files)
-                _PROGRESS["files_done"] = 0
+            progress = getattr(self, "_bridge_progress", None)
+            if progress is None:
+                progress = {"phase": "idle", "files_done": 0, "files_total": 0}
+                self._bridge_progress = progress
+                self._bridge_progress_lock = threading.Lock()
+            with self._bridge_progress_lock:
+                progress["phase"] = "discover"
+                progress["files_total"] = len(files)
+                progress["files_done"] = 0
             return files
 
         _indexer.CodeGraphIndexer._discover_files = _tracked_discover
@@ -257,9 +318,12 @@ def _install_progress_patches() -> bool:
 
         def _tracked_index_file(self, file_path):
             result = _orig_index_file(self, file_path)
-            with _PROGRESS_LOCK:
-                _PROGRESS["phase"] = "parse"
-                _PROGRESS["files_done"] += 1
+            progress = getattr(self, "_bridge_progress", None)
+            lock = getattr(self, "_bridge_progress_lock", None)
+            if progress is not None and lock is not None:
+                with lock:
+                    progress["phase"] = "parse"
+                    progress["files_done"] += 1
             return result
 
         _indexer.CodeGraphIndexer._index_file = _tracked_index_file
@@ -267,8 +331,11 @@ def _install_progress_patches() -> bool:
         _orig_embed = _indexer.CodeGraphIndexer.embed_files_incremental
 
         def _tracked_embed(self, file_paths, **kwargs):
-            with _PROGRESS_LOCK:
-                _PROGRESS["phase"] = "embed"
+            progress = getattr(self, "_bridge_progress", None)
+            lock = getattr(self, "_bridge_progress_lock", None)
+            if progress is not None and lock is not None:
+                with lock:
+                    progress["phase"] = "embed"
             return _orig_embed(self, file_paths, **kwargs)
 
         _indexer.CodeGraphIndexer.embed_files_incremental = _tracked_embed
@@ -462,137 +529,100 @@ def _load_rag(workspace: str, index_dir: str, provider: str, model_name: str):
         config.embedding.model_name = model_name
     config.storage.persist_directory = index_dir
     # Indexing is explicit (bridge `index`) and runs on a background thread
-    # so status queries stay responsive during the first slow build.
+    # per workspace so status queries stay responsive during a slow build.
     return CodeGraphRAG(workspace, config=config, auto_index=False)
 
 
-class Bridge:
-    def __init__(self) -> None:
+class WorkspaceEngine:
+    """One workspace's engine instance, index thread, and status bookkeeping.
+
+    Each workspace owns its state machine (idle -> indexing -> ready | error),
+    progress counters, stats, and incremental-rebuild counters, so parallel
+    projects never overwrite each other. The embedding provider is process-wide
+    shared (see _install_shared_provider_patch).
+    """
+
+    def __init__(self, workspace: str, index_dir: str, embedding_provider: str, embedding_model: str) -> None:
+        self.workspace = workspace
+        self.index_dir = index_dir
+        self.embedding_provider = embedding_provider
+        self.embedding_model = embedding_model
+        self.rag: Any = None
+        self.index_thread: threading.Thread | None = None
+        self.state = "idle"
+        self.progress: dict = {"phase": "idle", "files_done": 0, "files_total": 0}
+        self.stats: dict | None = None
+        self.last_indexed_at: float | None = None
+        self.last_error: str | None = None
+        self.reindex_count = 0
+        self.last_reindexed_at: float | None = None
+        self.last_used = time.time()
         self._lock = threading.RLock()
-        self._rag: Any = None
-        self._index_thread: threading.Thread | None = None
-        self._workspace: str | None = None
-        self._index_dir: str | None = None
-        self._embedding_provider: str | None = None
-        self._embedding_model: str | None = None
-        self._reindex_count = 0
-        self._last_reindexed_at: float | None = None
 
-    def dispatch(self, method: str, params: dict) -> Any:
-        with self._lock:
-            if method == "ping":
-                return {"ok": True}
-            if method == "init":
-                if self._rag is not None:
-                    self._wait_index_idle()
-                    self._rag.close()
-                # New workspace: reset module-level status; the previous
-                # workspace's ready/stats must not leak into the new one.
-                global _INDEX_STATE, _LAST_STATS, _LAST_INDEXED_AT, _INDEX_ERROR
-                with _PROGRESS_LOCK:
-                    _INDEX_STATE = "idle"
-                    _LAST_STATS = None
-                    _LAST_INDEXED_AT = None
-                    _INDEX_ERROR = None
-                    _PROGRESS.update(phase="idle", files_done=0, files_total=0)
-                self._rag = _load_rag(
-                    params["workspace"],
-                    params["indexDir"],
-                    params.get("provider", "none"),
-                    params.get("modelName", "jinaai/jina-embeddings-v2-base-code"),
-                )
-                self._workspace = params["workspace"]
-                self._index_dir = params["indexDir"]
-                self._embedding_provider = params.get("provider", "none")
-                self._embedding_model = params.get("modelName", "jinaai/jina-embeddings-v2-base-code")
-                self._reindex_count = 0
-                self._last_reindexed_at = None
-                return {"ok": True}
-            rag = self._rag
-            if rag is None:
-                raise RuntimeError("codegraph bridge not initialized")
-            if method == "index":
-                self._start_index(rag)
-                return {"started": True}
-            if method == "status":
-                # Ambient warm-start: any status read (card poll, tool call)
-                # kicks off the first build, so a cold index cannot strand a
-                # search behind a trigger nobody knows about. The state flips
-                # to "indexing" synchronously, so the very first status read
-                # already reports the build running.
-                with _PROGRESS_LOCK:
-                    cold = _INDEX_STATE == "idle" and self._rag is not None
-                if cold:
-                    self._start_index(rag)
-                return self._status()
-            if method == "search":
-                self._require_ready()
-                results = rag.search(
-                    params["query"],
-                    top_k=int(params.get("topK", 10)),
-                    active_file=params.get("activeFile"),
-                    language=params.get("language"),
-                    allow_cross_language=bool(params.get("allowCrossLanguage", False)),
-                )
-                return [_to_dict(r) for r in results]
-            if method == "reindex":
-                self._require_ready()
-                result = rag.reindex_file(params["file"])
-                self._reindex_count += 1
-                self._last_reindexed_at = time.time()
-                return result
-            if method == "impact":
-                self._require_ready()
-                return self._impact(rag, params.get("symbol", ""))
-            if method == "close":
-                self._wait_index_idle()
-                if self._index_thread is not None and self._index_thread.is_alive():
-                    # The background build still owns the engine; the host kills
-                    # the child process, so skip the graceful close entirely.
-                    self._rag = None
-                    return {"ok": True}
-                rag.close()
-                self._rag = None
-                return {"ok": True}
-            raise RuntimeError("unknown method: " + method)
+    def touch(self) -> None:
+        self.last_used = time.time()
 
-    def _start_index(self, rag: Any) -> None:
+    def load_rag(self) -> Any:
+        if self.rag is None:
+            self.rag = _load_rag(self.workspace, self.index_dir, self.embedding_provider, self.embedding_model)
+            # The progress patch reads per-instance state; hand it this
+            # engine's counters so concurrent builds stay isolated.
+            self.rag.indexer._bridge_progress = self.progress
+            self.rag.indexer._bridge_progress_lock = self._lock
+        return self.rag
+
+    def start_index(self) -> None:
         """Start a full index on a background thread unless one is running."""
-        global _INDEX_STATE, _INDEX_ERROR
-        with _PROGRESS_LOCK:
-            if _INDEX_STATE == "indexing" and self._index_thread is not None:
+        with self._lock:
+            if self.state == "indexing" and self.index_thread is not None:
                 return
-            _PROGRESS.update(phase="discover", files_done=0, files_total=0)
-            _INDEX_STATE = "indexing"
-            _INDEX_ERROR = None
+            self.progress.update(phase="discover", files_done=0, files_total=0)
+            self.state = "indexing"
+            self.last_error = None
+        rag = self.load_rag()
 
         def _run() -> None:
-            global _LAST_STATS, _LAST_INDEXED_AT, _INDEX_STATE, _INDEX_ERROR
             try:
                 stats = rag.index()
             except Exception as error:  # noqa: BLE001 - boundary: report to host
-                with _PROGRESS_LOCK:
-                    _INDEX_STATE = "error"
-                    _INDEX_ERROR = str(error)
+                with self._lock:
+                    self.state = "error"
+                    self.last_error = str(error)
                 return
-            with _PROGRESS_LOCK:
-                _LAST_STATS = stats
-                _LAST_INDEXED_AT = time.time()
-                _PROGRESS["phase"] = "done"
-                _INDEX_STATE = "ready"
+            with self._lock:
+                self.stats = stats
+                self.last_indexed_at = time.time()
+                self.progress["phase"] = "done"
+                self.state = "ready"
 
-        self._index_thread = threading.Thread(target=_run, name="codegraph-index", daemon=True)
-        self._index_thread.start()
+        self.index_thread = threading.Thread(target=_run, name="codegraph-index", daemon=True)
+        self.index_thread.start()
 
-    def _status(self) -> dict:
-        """Snapshot of index state, live progress, and last completed stats."""
-        with _PROGRESS_LOCK:
-            progress = {
-                "phase": _PROGRESS["phase"],
-                "filesDone": _PROGRESS["files_done"],
-                "filesTotal": _PROGRESS["files_total"],
-            }
-            stats = _LAST_STATS
+    def require_ready(self) -> None:
+        """Fail a data request while this workspace's index has not finished."""
+        with self._lock:
+            state = self.state
+            progress = dict(self.progress)
+        if state == "indexing":
+            raise RuntimeError(
+                f"codegraph index building ({progress['files_done']}/{progress['files_total']} files, "
+                f"phase={progress['phase']}); query codegraph_index_status for progress and retry shortly"
+            )
+        if state == "error":
+            raise RuntimeError(f"codegraph index failed: {self.last_error}")
+        if state == "idle":
+            # Never indexed: kick off the first build and tell the caller.
+            self.start_index()
+            raise RuntimeError(
+                "codegraph index not built yet; first index started, query "
+                "codegraph_index_status for progress and retry shortly"
+            )
+
+    def status_snapshot(self) -> dict:
+        """Snapshot of this workspace's index state, progress, and stats."""
+        with self._lock:
+            progress = dict(self.progress)
+            stats = self.stats
             if stats is not None:
                 stats = {
                     "files": stats["files"],
@@ -603,50 +633,135 @@ class Bridge:
                     "docEmbeddings": stats.get("doc_embeddings", 0),
                 }
             return {
-                "initialized": self._rag is not None,
-                "state": _INDEX_STATE,
+                "initialized": self.rag is not None,
+                "state": self.state,
                 "progress": progress,
                 "stats": stats,
-                "lastIndexedAt": _LAST_INDEXED_AT,
-                "lastError": _INDEX_ERROR,
-                "workspace": self._workspace,
-                "indexDir": self._index_dir,
-                "embeddingProvider": self._embedding_provider,
-                "modelName": self._embedding_model,
-                "reindexCount": self._reindex_count,
-                "lastReindexedAt": self._last_reindexed_at,
-                "alive": self._rag is not None,
+                "lastIndexedAt": self.last_indexed_at,
+                "lastError": self.last_error,
+                "workspace": self.workspace,
+                "indexDir": self.index_dir,
+                "embeddingProvider": self.embedding_provider,
+                "modelName": self.embedding_model,
+                "reindexCount": self.reindex_count,
+                "lastReindexedAt": self.last_reindexed_at,
+                "alive": self.rag is not None,
             }
 
-    def _require_ready(self) -> None:
-        """Fail a data request while the first index has not finished."""
-        with _PROGRESS_LOCK:
-            state = _INDEX_STATE
-            progress = dict(_PROGRESS)
-        if state == "indexing":
-            raise RuntimeError(
-                f"codegraph index building ({progress['files_done']}/{progress['files_total']} files, "
-                f"phase={progress['phase']}); query codegraph_index_status for progress and retry shortly"
-            )
-        if state == "error":
-            raise RuntimeError(f"codegraph index failed: {_INDEX_ERROR}")
-        if state == "idle":
-            # Never indexed: kick off the first build and tell the caller.
-            rag = self._rag
-            if rag is not None:
-                self._start_index(rag)
-            raise RuntimeError(
-                "codegraph index not built yet; first index started, query "
-                "codegraph_index_status for progress and retry shortly"
-            )
-
-    def _wait_index_idle(self) -> None:
-        """Join a running index thread so a re-init or close sees a stable engine."""
-        thread = self._index_thread
+    def wait_idle(self) -> None:
+        """Join a running index thread so close sees a stable engine."""
+        thread = self.index_thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=30)
 
-    def _impact(self, rag: Any, symbol: str) -> dict:
+    def close(self) -> None:
+        self.wait_idle()
+        if self.rag is not None:
+            self.rag.close()
+            self.rag = None
+
+
+class Bridge:
+    """Multi-workspace bridge: engines are keyed by workspace path."""
+
+    MAX_ENGINES = 4
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._engines: dict[str, WorkspaceEngine] = {}
+        self._last_workspace: str | None = None
+
+    def _engine_for(self, workspace: str, index_dir: str, provider: str, model: str) -> WorkspaceEngine:
+        with self._lock:
+            engine = self._engines.get(workspace)
+            if engine is None:
+                # LRU cap: evict the oldest idle engine so N projects do not
+                # pile up engines (the shared model stays resident).
+                if len(self._engines) >= self.MAX_ENGINES:
+                    for old in sorted(self._engines.values(), key=lambda e: e.last_used):
+                        if old.state != "indexing":
+                            old.close()
+                            del self._engines[old.workspace]
+                            break
+                engine = WorkspaceEngine(workspace, index_dir, provider, model)
+                self._engines[workspace] = engine
+            engine.touch()
+            self._last_workspace = workspace
+            return engine
+
+    def _resolve_engine(self, params: dict) -> WorkspaceEngine:
+        """Route a workspace-scoped request; falls back to the last workspace."""
+        workspace = params.get("workspace") or self._last_workspace
+        if workspace is None:
+            raise RuntimeError("codegraph bridge not initialized")
+        with self._lock:
+            engine = self._engines.get(workspace)
+            if engine is None:
+                raise RuntimeError(f"codegraph bridge not initialized for workspace {workspace}")
+            engine.touch()
+            self._last_workspace = workspace
+            return engine
+
+    def dispatch(self, method: str, params: dict) -> Any:
+        if method == "ping":
+            return {"ok": True}
+        if method == "init":
+            # Create (or reuse) the workspace's engine. Engines are never torn
+            # down by another workspace's init, so parallel projects keep their
+            # progress.
+            self._engine_for(
+                params["workspace"],
+                params["indexDir"],
+                params.get("provider", "none"),
+                params.get("modelName", "jinaai/jina-embeddings-v2-base-code"),
+            )
+            return {"ok": True}
+        if method == "index":
+            engine = self._resolve_engine(params)
+            engine.start_index()
+            return {"started": True}
+        if method == "status":
+            engine = self._resolve_engine(params)
+            # Ambient warm-start: any status read kicks off the first build, so
+            # a cold index cannot strand a search behind a trigger nobody knows
+            # about. The state flips to "indexing" synchronously, so the very
+            # first status read already reports the build running.
+            if engine.state == "idle":
+                engine.start_index()
+            return engine.status_snapshot()
+        if method == "search":
+            engine = self._resolve_engine(params)
+            engine.require_ready()
+            results = engine.rag.search(
+                params["query"],
+                top_k=int(params.get("topK", 10)),
+                active_file=params.get("activeFile"),
+                language=params.get("language"),
+                allow_cross_language=bool(params.get("allowCrossLanguage", False)),
+            )
+            return [_to_dict(r) for r in results]
+        if method == "reindex":
+            engine = self._resolve_engine(params)
+            engine.require_ready()
+            result = engine.rag.reindex_file(params["file"])
+            engine.reindex_count += 1
+            engine.last_reindexed_at = time.time()
+            return result
+        if method == "impact":
+            engine = self._resolve_engine(params)
+            engine.require_ready()
+            return self._impact(engine.rag, engine.workspace, params.get("symbol", ""))
+        if method == "close":
+            with self._lock:
+                engines = list(self._engines.values())
+                self._engines.clear()
+                self._last_workspace = None
+            for engine in engines:
+                engine.close()
+            return {"ok": True}
+        raise RuntimeError("unknown method: " + method)
+
+    def _impact(self, rag: Any, workspace: str, symbol: str) -> dict:
         """Blast-radius of changing one symbol: direct (1-hop) callers and
         callees with call sites, plus the full-depth affected-file summary.
 
@@ -683,7 +798,7 @@ class Bridge:
             return {"items": short[:limit], "total": len(short), "truncated": True}
 
         def _cap_files(items: list, limit: int = 50) -> dict:
-            root = self._workspace or ""
+            root = workspace or ""
             rel = []
             for item in items:
                 p = str(item)
@@ -716,6 +831,7 @@ class Bridge:
             "affectedFiles": _cap_files(data.get("affected_files", [])),
             "affectedCount": data.get("affected_count", 0),
         }
+
 
 def main() -> None:
     bridge = Bridge()

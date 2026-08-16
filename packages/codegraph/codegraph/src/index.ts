@@ -32,14 +32,37 @@ export class CodeGraphStatusGateway extends TypertRemoteService {
     super(ctx, 'codeGraphStatus')
   }
 
-  /** Read the current index status snapshot. */
+  /**
+   * Read the current index status snapshot.
+   * @param sessionId - the requesting session; its workspace is resolved from
+   *   the live agents and attached as `sessionWorkspace` so the view can show
+   *   "index serves X, this session is Y" when they differ.
+   */
   @Remote('status')
-  async status(): Promise<CodeGraphIndexStatus> {
+  async status(sessionId?: string): Promise<CodeGraphIndexStatus> {
     const service = this.ctx.get('codeGraph') as CodeGraphService | undefined
     if (service === undefined) {
       // The view reads this snapshot; report absence as data, not an error.
       return this.idleSnapshot()
     }
+    const agents = this.ctx.get('agents') as
+      | { list(): Array<{ id: string; session: { header: { cwd?: string } } }> }
+      | undefined
+
+    // A session that names itself drives its OWN workspace: the engine is
+    // created for it (multi-workspace bridge) and its first build starts.
+    if (typeof sessionId === 'string' && sessionId !== '') {
+      for (const agent of agents?.list() ?? []) {
+        if (agent.id !== sessionId) continue
+        const cwd = agent.session.header.cwd
+        if (typeof cwd === 'string' && cwd !== '') {
+          return await this.withSessionWorkspace(await service.status(cwd), cwd)
+        }
+        break
+      }
+      return this.idleSnapshot()
+    }
+
     const workspace = service.currentWorkspace()
     if (workspace === null) {
       // Cold process: no tool call has initialized the bridge yet. Adopt the
@@ -47,18 +70,20 @@ export class CodeGraphStatusGateway extends TypertRemoteService {
       // warm-start (a status read kicks off the first build) actually fires —
       // otherwise the index view would sit on "no index" forever after a
       // restart.
-      const agents = this.ctx.get('agents') as
-        | { list(): Array<{ session: { header: { cwd?: string } } }> }
-        | undefined
       for (const agent of agents?.list() ?? []) {
         const cwd = agent.session.header.cwd
         if (typeof cwd === 'string' && cwd !== '') {
-          return await service.status(cwd)
+          return await this.withSessionWorkspace(await service.status(cwd), cwd)
         }
       }
       return this.idleSnapshot()
     }
     return await service.status(workspace)
+  }
+
+  /** Attach the requesting session's workspace to a bridge snapshot. */
+  private withSessionWorkspace(status: CodeGraphIndexStatus, sessionWorkspace: string): CodeGraphIndexStatus {
+    return { ...status, sessionWorkspace }
   }
 
   /** Bridge-less snapshot: no engine, no stats, no configuration yet. */
@@ -77,6 +102,7 @@ export class CodeGraphStatusGateway extends TypertRemoteService {
       reindexCount: 0,
       lastReindexedAt: null,
       alive: false,
+      sessionWorkspace: null,
     }
   }
 }

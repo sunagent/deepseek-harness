@@ -55,15 +55,17 @@ Python 桥接 (packages/codegraph/codegraph/python/bridge.py, 548 行)
 
 | method | 行为 |
 |---|---|
-| `init` | 按工作区初始化引擎(重复 init 会重置状态并重建索引上下文) |
-| `index` | 后台线程全量构建(discover → parse → embed) |
-| `reindex` | 单文件增量重建(chunk/符号/调用/向量,内容哈希去重) |
-| `search` | 检索;**未就绪时自动触发首次构建并返回提示** |
-| `impact` | 爆炸半径(直接邻居 + 全深度概况,清单上限 50) |
-| `status` | 状态快照;**idle 时自动触发首次构建(Ambient warm-start)** |
-| `close` | 关闭引擎(等待后台索引线程最多 30s) |
+| `init` | 按工作区创建引擎(幂等;已存在则不重置)。**所有工作区方法均携带 `workspace` 参数** |
+| `index` | 该工作区后台线程全量构建(discover → parse → embed) |
+| `reindex` | 该工作区单文件增量重建(chunk/符号/调用/向量,内容哈希去重) |
+| `search` | 该工作区检索;**未就绪时自动触发首次构建并返回提示** |
+| `impact` | 该工作区爆炸半径(直接邻居 + 全深度概况,清单上限 50) |
+| `status` | 该工作区状态快照;**idle 时自动触发首次构建(Ambient warm-start)** |
+| `close` | 关闭全部工作区引擎(各等待后台索引线程最多 30s) |
 
-状态机:`idle → indexing → ready | error`,每次 `init` 重置为 `idle`。
+状态机(每工作区独立):`idle → indexing → ready | error`。
+
+**多工作区模型(2026-08 版)**:桥接为每个工作区维护独立引擎(`WorkspaceEngine`:状态/进度/统计/索引线程全部分离),并行项目互不干扰;embedding 模型**进程级共享**(monkey-patch `create_provider` 返回单例 + 线程锁,一次加载多处使用);引擎 LRU 上限 4 个(挤出最旧空闲者)。网关 `status(sessionId?)` 按会话解析其工作区并路由,响应附 `sessionWorkspace` 供前端比对。
 
 ---
 
@@ -147,7 +149,7 @@ Python 桥接 (packages/codegraph/codegraph/python/bridge.py, 548 行)
 | # | 限制 | 影响与缓解 |
 |---|---|---|
 | 1 | 重启后首次查询触发全量重建 | 约 2-5 分钟;芯片/索引页会自动开始并显示进度 |
-| 2 | 桥接单工作区 | 多工作区会话时,状态/搜索反映"最后 init 的工作区";当前部署全部会话为 `F:\deepseek`,无影响 |
+| 2 | ~~桥接单工作区~~ ✅ **已解决(2026-08)**:多工作区引擎 + 模型共享 + LRU;索引页按会话路由并显示"索引服务于 X / 本会话为 Y"不一致提示 |
 | 3 | 中文复杂语义查询不稳定 | 符号/关系查询稳定;复杂 NL 查询建议用符号名兜底 |
 | 4 | 就绪后轮询停止 | 增量重建后统计需刷新页面更新(索引中状态仍实时) |
 | 5 | Code Mode 会话(run_code)不走工具 | 属正常:代码模式直接驱动引擎/工作流 |

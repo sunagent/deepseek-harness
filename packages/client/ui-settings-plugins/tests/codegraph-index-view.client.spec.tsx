@@ -129,6 +129,18 @@ describe('CodeGraphIndexView', () => {
     const { container } = renderView({ status: 'ready', index: { ...ready(), alive: false } })
     expect(container.textContent).toContain('Unavailable')
   })
+
+  it('renders a workspace mismatch notice when the session workspace differs', () => {
+    const { container } = renderView({ status: 'ready', index: { ...ready(), sessionWorkspace: 'other' } })
+    expect(container.querySelector('[data-workspace-mismatch]')).not.toBeNull()
+    expect(container.textContent).toContain('Index serves')
+    expect(container.textContent).toContain('this session')
+  })
+
+  it('omits the mismatch notice when the workspaces agree', () => {
+    const { container } = renderView({ status: 'ready', index: { ...ready(), sessionWorkspace: 'w' } })
+    expect(container.querySelector('[data-workspace-mismatch]')).toBeNull()
+  })
 })
 
 describe('phaseLabel', () => {

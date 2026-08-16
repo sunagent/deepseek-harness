@@ -47,11 +47,11 @@ type Script = {
 }
 
 function fakeRemote(script: Script = {}) {
-  const calls: { method: string }[] = []
+  const calls: { method: string; sessionId: string | null }[] = []
   const remote = {
     codeGraphStatus: {
-      status: () => {
-        calls.push({ method: 'status' })
+      status: (sessionId?: string) => {
+        calls.push({ method: 'status', sessionId: sessionId ?? null })
         const business = script.status === undefined
           ? Promise.resolve(indexing())
           : script.status()
@@ -77,10 +77,10 @@ function fakeSchedule() {
   return { schedule, disposers }
 }
 
-function makeController(script: Script = {}) {
+function makeController(script: Script = {}, sessionId?: string) {
   const { remote, calls } = fakeRemote(script)
   const { schedule } = fakeSchedule()
-  const controller = new CodeGraphCardController(remote, schedule)
+  const controller = new CodeGraphCardController(remote, schedule, sessionId)
   return { controller, calls }
 }
 
@@ -89,7 +89,7 @@ describe('CodeGraphCardController', () => {
 
   it('starts loading, then publishes the first status snapshot', async () => {
     vi.useFakeTimers()
-    const { controller, calls } = makeController({ status: () => Promise.resolve(indexing()) })
+    const { controller, calls } = makeController({ status: () => Promise.resolve(indexing()) }, 'session-1')
     expect(controller.inject().hooks.codeGraphCard.getSnapshot()).toEqual({ status: 'loading' })
 
     await vi.advanceTimersByTimeAsync(0)
@@ -97,7 +97,7 @@ describe('CodeGraphCardController', () => {
       status: 'ready',
       index: indexing(),
     })
-    expect(calls).toEqual([{ method: 'status' }])
+    expect(calls).toEqual([{ method: 'status', sessionId: 'session-1' }])
   })
 
   it('keeps polling every 2s while indexing', async () => {

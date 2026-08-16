@@ -56,6 +56,8 @@ export type CodeGraphIndexStatus = {
   readonly lastReindexedAt: number | null
   /** Whether the bridge process is alive and answering. */
   readonly alive: boolean
+  /** The requesting session's own workspace (gateway-attached), or null. */
+  readonly sessionWorkspace?: string | null
 }
 
 /** Coverage stats of the last completed index build. */
@@ -130,6 +132,7 @@ export class CodeGraphService extends Service {
   private nextId = 1
   private tail: Promise<unknown> = Promise.resolve()
   private currentWorkspaceValue: string | null = null
+  private readonly initedWorkspaces = new Set<string>()
 
   constructor(ctx: Context, config: CodeGraphBridgeConfig) {
     super(ctx, 'codeGraph')
@@ -228,17 +231,23 @@ export class CodeGraphService extends Service {
   }
 
   /**
-   * Initialize (or re-initialize) the bridge on one workspace.
+   * Ensure the bridge has an engine for one workspace. Multi-workspace: an
+   * engine is created once per workspace and never torn down by another
+   * workspace's traffic; every later request carries its own workspace.
    * @param workspace - absolute workspace path whose index this bridge serves.
    */
   async init(workspace: string): Promise<void> {
-    if (this.currentWorkspaceValue === workspace) return
+    if (this.initedWorkspaces.has(workspace)) {
+      this.currentWorkspaceValue = workspace
+      return
+    }
     await this.request('init', {
       workspace,
       indexDir: this.indexDirFor(workspace),
       provider: this.config.embeddingProvider,
       modelName: this.config.modelName,
     })
+    this.initedWorkspaces.add(workspace)
     this.currentWorkspaceValue = workspace
   }
 
@@ -249,10 +258,10 @@ export class CodeGraphService extends Service {
    */
   async index(workspace: string): Promise<Record<string, number>> {
     await this.init(workspace)
-    await this.request('index')  // starts the background build
+    await this.request('index', { workspace })  // starts the background build
     // The build runs on a bridge thread; poll status until it lands.
     for (let attempt = 0; attempt < 600; attempt++) {
-      const status = await this.request('status') as CodeGraphIndexStatus
+      const status = await this.request('status', { workspace }) as CodeGraphIndexStatus
       if (status.state === 'ready' && status.stats !== null) return status.stats
       if (status.state === 'error') {
         throw new Error(`codegraph index failed: ${status.lastError ?? 'unknown'}`)
@@ -270,7 +279,7 @@ export class CodeGraphService extends Service {
    */
   async reindex(workspace: string, file: string): Promise<Record<string, number>> {
     await this.init(workspace)
-    return await this.request('reindex', { file }) as Record<string, number>
+    return await this.request('reindex', { workspace, file }) as Record<string, number>
   }
 
   /**
@@ -287,6 +296,7 @@ export class CodeGraphService extends Service {
   ): Promise<CodeGraphSearchHit[]> {
     await this.init(workspace)
     return await this.request('search', {
+      workspace,
       query,
       topK: options.topK ?? 10,
       ...options.activeFile === undefined ? {} : { activeFile: options.activeFile },
@@ -304,24 +314,24 @@ export class CodeGraphService extends Service {
    */
   async impact(workspace: string, symbol: string): Promise<CodeGraphImpact> {
     await this.init(workspace)
-    return await this.request('impact', { symbol }) as CodeGraphImpact
+    return await this.request('impact', { workspace, symbol }) as CodeGraphImpact
   }
 
-  /** The workspace the bridge is currently initialized for, or null. */
+  /** The workspace most recently touched, or null before any init. */
   currentWorkspace(): string | null {
     return this.currentWorkspaceValue
   }
 
   /**
    * Read the current index status: state, live progress, and last stats.
-   * The bridge indexes on a background thread, so this stays responsive during
-   * the first (slow) full build.
+   * The bridge indexes on a background thread per workspace, so this stays
+   * responsive during a slow first build.
    * @param workspace - absolute workspace path whose index status to report.
    * @returns the bridge status snapshot.
    */
   async status(workspace: string): Promise<CodeGraphIndexStatus> {
     await this.init(workspace)
-    return await this.request('status') as CodeGraphIndexStatus
+    return await this.request('status', { workspace }) as CodeGraphIndexStatus
   }
 
   /** Terminate the bridge child and await its exit. */

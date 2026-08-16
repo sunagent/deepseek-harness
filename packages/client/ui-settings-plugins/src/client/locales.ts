@@ -18,6 +18,7 @@ export type PluginsSettingsLocaleKey =
   | 'codeGraphPhaseDiscover' | 'codeGraphPhaseParse' | 'codeGraphPhaseEmbed' | 'codeGraphPhaseDone'
   | 'codeGraphVectors' | 'codeGraphEngine' | 'codeGraphEngineRunning' | 'codeGraphEngineDown'
   | 'codeGraphEmbedding' | 'codeGraphEmbeddingOff' | 'codeGraphReindexCount' | 'codeGraphNotBuilt'
+  | 'codeGraphServingWorkspace' | 'codeGraphSessionWorkspace'
 
 /** English copy. */
 export const en: Record<PluginsSettingsLocaleKey, string> = {
@@ -88,6 +89,8 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   codeGraphEmbeddingOff: 'Off (graph + BM25 only)',
   codeGraphReindexCount: 'Incremental rebuilds',
   codeGraphNotBuilt: 'Not built',
+  codeGraphServingWorkspace: 'Index serves',
+  codeGraphSessionWorkspace: 'this session',
 }
 
 /** Simplified Chinese copy. */
@@ -159,4 +162,6 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   codeGraphEmbeddingOff: '未启用(仅图 + BM25)',
   codeGraphReindexCount: '本次增量重建',
   codeGraphNotBuilt: '未建',
+  codeGraphServingWorkspace: '索引服务于',
+  codeGraphSessionWorkspace: '本会话',
 }

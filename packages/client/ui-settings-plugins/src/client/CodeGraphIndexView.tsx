@@ -156,6 +156,14 @@ export function CodeGraphIndexView({ t, useCodeGraphCard }: CodeGraphIndexViewPr
             <dd>{index.workspace}</dd>
           </div>
         ) : null}
+        {index.workspace !== null && index.sessionWorkspace !== null && index.workspace !== index.sessionWorkspace ? (
+          <div className={css.metaRow} data-workspace-mismatch>
+            <dt>{t('codeGraphServingWorkspace')}</dt>
+            <dd>
+              {index.workspace} · {t('codeGraphSessionWorkspace')} {index.sessionWorkspace}
+            </dd>
+          </div>
+        ) : null}
         {index.indexDir !== null ? (
           <div className={css.metaRow}>
             <dt>{t('codeGraphIndexDir')}</dt>

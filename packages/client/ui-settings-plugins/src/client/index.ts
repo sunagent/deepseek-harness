@@ -72,8 +72,15 @@ export function apply(ctx: ClientContext): void {
   const webSearch = new WebSearchCardController(ctx.settingsScope.bind({ namespace: WEB_SEARCH_NS }), api)
   const timer = ctx.get('timer') as { interval(callback: () => void, delay: number): () => void } | undefined
   if (timer === undefined) throw new Error('ui-settings-plugins: timer service is unavailable')
-  const codeGraph = new CodeGraphCardController(ctx.remote, (callback, delay) => timer.interval(callback, delay))
-  ctx.effect(() => () => { codeGraph.dispose() }, 'ui-settings-plugins: codegraph polling')
+  // One controller per session: each session's index view drives its own
+  // workspace (the host resolves the workspace from the session id).
+  const codeGraphControllers = new Map<string, CodeGraphCardController>()
+  ctx.effect(
+    () => () => {
+      for (const controller of codeGraphControllers.values()) controller.dispose()
+    },
+    'ui-settings-plugins: codegraph polling',
+  )
 
   // The credential a card reports is not part of any settings section, so its
   // scope publishes nothing when one is written. This is the only signal that
@@ -169,13 +176,26 @@ export function apply(ctx: ClientContext): void {
   })
 
   // The codegraph index status is a per-session readout: a dedicated view tab
-  // (beside chat/trajectory) shows the full index state.
+  // (beside chat/trajectory) shows the full index state for THIS session's
+  // workspace. The controller is created lazily per session and reports the
+  // session id so the host drives the right workspace.
   ctx.slots.inject('conversation.view', () => ctx.slots.register({
     name: 'conversation.view',
     id: 'codegraph-index',
     order: 20,
     locale: NS,
     label: () => t('view.index'),
-    inject: (): CodeGraphCardFace => codeGraph.inject(),
+    inject: (sessionId: string): CodeGraphCardFace => {
+      let controller = codeGraphControllers.get(sessionId)
+      if (controller === undefined) {
+        controller = new CodeGraphCardController(
+          ctx.remote,
+          (callback, delay) => timer.interval(callback, delay),
+          sessionId,
+        )
+        codeGraphControllers.set(sessionId, controller)
+      }
+      return controller.inject()
+    },
   }, CodeGraphIndexView))
 }

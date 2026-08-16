@@ -51,10 +51,13 @@ export class CodeGraphCardController {
   /**
    * @param remote - the client Remote face carrying the codeGraphStatus namespace.
    * @param schedule - timer-service scheduler; returns the disposer for one poll.
+   * @param sessionId - the session this controller serves; its workspace is
+   *   resolved host-side so each session's index view drives its own project.
    */
   constructor(
     private readonly remote: ClientRemote,
     schedule: (callback: () => void, delay: number) => () => void,
+    private readonly sessionId: string | undefined,
   ) {
     this.schedule = (delay) => {
       this.cancelNext = schedule(() => { void this.refresh() }, delay)
@@ -75,7 +78,7 @@ export class CodeGraphCardController {
         this.schedule(POLL_MS)
         return
       }
-      const result = await namespace.status()
+      const result = await namespace.status(this.sessionId)
       if (!result.ok) {
         this.store.set({ status: 'error' })
         this.schedule(POLL_MS)
