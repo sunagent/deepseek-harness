@@ -154,6 +154,8 @@ Python 桥接 (packages/codegraph/codegraph/python/bridge.py, 548 行)
 | 4 | 就绪后轮询停止 | 增量重建后统计需刷新页面更新(索引中状态仍实时) |
 | 5 | Code Mode 会话(run_code)不走工具 | 属正常:代码模式直接驱动引擎/工作流 |
 | 6 | `str_replace_editor` 的"最接近行提示"未移植到 `edit` 工具 | 极简模式独有;如需可补 `tool-fs` 错误路径 |
+| 7 | bridge 包自身不索引(自隔离) | `packages/codegraph/codegraph/` 整目录被忽略,查询该目录符号(如 bridge.py 的 `require_ready`)请用 grep;这是设计(补丁字符串会干扰同名词条),reindex 已同步尊重忽略目录,不再产生幽灵条目 |
+| 8 | 同一索引目录只能由一个进程的引擎使用 | 第二个引擎(诊断脚本、临时进程)对同一 indexDir 做全量重建会清理前一个引擎的增量条目并重写快照;排查时不要对 live 索引目录启动第二个 bridge |
 
 ---
 
@@ -166,6 +168,9 @@ Python 桥接 (packages/codegraph/codegraph/python/bridge.py, 548 行)
 | `callers of \`X\`` 反引号写法返回定义而非调用方 | bridge 关系正则不认反引号,静默回退模糊检索 | 正则容忍可选反引号;工具描述改为无反引号规范形式 |
 | 关系结果尾部多一行 `null` | 图命中 snippet 为空被模板渲染成字面 `null` | `_to_dict` 中 `snippet or ""` |
 | 索引混入 `website\.dist\` 构建产物 | 忽略补丁只有 `dist` 漏了 `.dist` | 忽略列表补 `.dist` |
+| 被忽略目录的文件编辑后重新"出现"在索引里,下次全量又被删(幽灵条目) | `tools/result` 的 reindex 监听绕过忽略目录,把自隔离/忽略目录的文件写回 DB | bridge `reindex` 增加 `_is_ignored_path` 检查,与 `_discover_files` 同规则,跳过则返回 `{"skipped": true}` |
+| 索引数据成批"消失" | 第二个引擎进程(诊断脚本等)对同一 indexDir 全量重建,`_remove_stale_indexed_files` 清理掉"不在当前文件列表"的条目 | 运维规则:同一索引目录只允许一个进程使用(见 §6-8);已删除的临时文件由全量重建自动清理 |
+| 子代理报告"Python 符号搜不到" | 不是 Python 支持问题:bridge.py 所在目录被自隔离忽略(设计),其余 Python 文件(chunks/symbols 均在)检索正常 | 核实索引是否真的缺该文件:`SELECT * FROM symbols WHERE file_path LIKE '%文件名%'` |
 | ~~卡片错误疑似 typert 清单未注册~~ | ❌ 红鲱鱼:网关是源模式发现(服务绑定)分发,与清单无关 | 无需修复(排查结论已记录) |
 
 ---

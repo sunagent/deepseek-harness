@@ -223,6 +223,24 @@ def _install_engine_patches() -> bool:
 _ENGINE_PATCHED = _install_engine_patches()
 
 
+def _is_ignored_path(abs_path: str) -> bool:
+    """Whether a file sits under an engine-ignored directory.
+
+    Mirrors the indexer's _discover_files rules (directory names in the
+    engine's _IGNORE_DIRS, including the bridge's own self-isolation patch),
+    so single-file reindexes stay consistent with full builds: a file the
+    full build would skip must not be written back by reindex.
+    """
+    try:
+        from codegraph_rag import indexer as _idx
+        ignored = getattr(_idx, "_IGNORE_DIRS", None) or set()
+    except Exception:  # noqa: BLE001 - engine absent: nothing is ignored
+        ignored = set()
+    if not ignored:
+        return False
+    return any(part in ignored for part in _os.path.normpath(abs_path).split(_os.sep))
+
+
 # ── shared embedding provider (one model instance per process) ──
 
 _SHARED_PROVIDER_STATE = {"key": None, "provider": None, "lock": threading.Lock()}
@@ -598,8 +616,13 @@ class WorkspaceEngine:
         self.index_thread = threading.Thread(target=_run, name="codegraph-index", daemon=True)
         self.index_thread.start()
 
-    def require_ready(self) -> None:
-        """Fail a data request while this workspace's index has not finished."""
+    def require_ready(self, allow_unready: bool = False) -> None:
+        """Fail a data request while this workspace's index has not finished.
+
+        allow_unready=True lets an idle (never-built) index pass through
+        without starting a build, leaving the decision to the caller;
+        indexing and error states still raise.
+        """
         with self._lock:
             state = self.state
             progress = dict(self.progress)
@@ -611,6 +634,8 @@ class WorkspaceEngine:
         if state == "error":
             raise RuntimeError(f"codegraph index failed: {self.last_error}")
         if state == "idle":
+            if allow_unready:
+                return
             # Never indexed: kick off the first build and tell the caller.
             self.start_index()
             raise RuntimeError(
@@ -747,6 +772,15 @@ class Bridge:
         if method == "reindex":
             engine = self._resolve_engine(params)
             engine.require_ready()
+            rel = params["file"]
+            abs_path = rel if _os.path.isabs(rel) else _os.path.join(engine.workspace, rel)
+            if _is_ignored_path(abs_path):
+                # Ignored directories are excluded from the index by design
+                # (the bridge package self-isolates its own sources); an
+                # unconditional reindex would create ghost entries that the
+                # next full build deletes again. Skip silently, mirroring
+                # _discover_files.
+                return {"skipped": True}
             result = engine.rag.reindex_file(params["file"])
             engine.reindex_count += 1
             engine.last_reindexed_at = time.time()
