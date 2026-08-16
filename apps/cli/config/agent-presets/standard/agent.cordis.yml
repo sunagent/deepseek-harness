@@ -82,6 +82,9 @@
 # carries whatever the deployment registered globally (repository plugins).
 - id: skill-filesystem
   name: '@deepseek-ai/dsh-skill-filesystem'
+  config:
+    customSkillDirs:
+      - .agents/skills
 
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
