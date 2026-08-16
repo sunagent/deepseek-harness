@@ -94,6 +94,10 @@
     - id: plugin-inventory
       name: '@deepseek-ai/dsh-host-plugin-inventory'
 
+    # Read-before-edit guard: refuses edits on files the session has not read.
+    - id: edit-guard
+      name: '@deepseek-ai/dsh-edit-guard'
+
     # CodeGraph semantic code search: persistent Python bridge (graph + BM25,
     # optional local embeddings). Paths default to the local DeerFlow checkout;
     # override via DSH_CODEGRAPH_PYTHON / DSH_CODEGRAPH_SOURCE.
