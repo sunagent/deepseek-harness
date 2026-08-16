@@ -186,6 +186,7 @@ describe('spawn construction (pure, every platform)', () => {
     expect(argv[5]).toBe(`${ENCODING_PREAMBLE}Write-Output 你好`)
     expect(ENCODING_PREAMBLE).toContain('[Console]::OutputEncoding')
     expect(ENCODING_PREAMBLE).toContain('$OutputEncoding')
+    expect(ENCODING_PREAMBLE).toContain('$PSDefaultParameterValues["*:Encoding"] = "UTF8"')
   })
 })
 
