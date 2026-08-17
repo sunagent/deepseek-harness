@@ -676,31 +676,61 @@ class WorkspaceEngine:
             return {}
 
     def _maybe_discover_new_files(self) -> None:
-        """Index files that appeared since the last full build (throttled).
+        """Index files that appeared or CHANGED since the last build (throttled).
 
-        A full build only discovers what existed at build time; files added
-        afterwards (a freshly cloned project, a new directory) would stay
-        invisible forever unless edited. Re-scan the workspace on a slow
-        cadence and reindex every file the DB does not know yet, so new
-        projects enter the index within the throttle window. Skipped
-        directories (self-isolation, tests, build dirs) stay skipped via
-        _is_ignored_path.
+        A full build only covers what existed at build time; files added or
+        edited afterwards (a freshly cloned project, manual edits outside the
+        agent's edit tool, a new directory) would stay stale forever without a
+        rebuild. On a slow cadence, re-scan the workspace, compare each file's
+        mtime/size against the persisted snapshot (same signature the full
+        build uses), and reindex every mismatch. Skipped directories stay
+        skipped via _is_ignored_path. The snapshot is updated so a later full
+        build does not re-parse these files.
         """
         now = time.time()
         if now - self._last_discover_check < 60 or self.rag is None:
             return
         self._last_discover_check = now
+        with self._lock:
+            if self.state == "indexing":
+                # The running full build already diffs the snapshot.
+                return
         try:
             indexer = self.rag.indexer
-            known = set(indexer._storage.list_indexed_files())
+            meta_path = _os.path.join(self.index_dir, "file-snapshot.json")
+            snapshot = {}
+            try:
+                with open(meta_path, "r", encoding="utf-8") as fh:
+                    snapshot = json.load(fh)
+            except Exception:  # noqa: BLE001 - missing/corrupt snapshot: treat all as new
+                snapshot = {}
+            changed = []
             for candidate in indexer._discover_files(self.workspace):
                 key = str(candidate)
-                if key in known:
-                    continue
                 if _is_ignored_path(key):
                     continue
-                self.rag.reindex_file(key)
-                self.reindex_count += 1
+                try:
+                    st = _os.stat(candidate)
+                    sig = [st.st_mtime_ns, st.st_size]
+                except OSError:
+                    continue
+                if snapshot.get(key) == sig:
+                    continue
+                changed.append((key, sig))
+            if not changed:
+                return
+            for key, sig in changed:
+                try:
+                    self.rag.reindex_file(key)
+                    self.reindex_count += 1
+                    snapshot[key] = sig
+                except Exception:  # noqa: BLE001 - one file never breaks discovery
+                    continue
+            try:
+                with open(meta_path, "w", encoding="utf-8") as fh:
+                    json.dump(snapshot, fh)
+            except Exception:  # noqa: BLE001 - snapshot loss only costs a rebuild
+                pass
         except Exception:  # noqa: BLE001 - discovery must never break status
             pass
 

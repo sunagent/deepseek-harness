@@ -61,7 +61,11 @@ export class CodeGraphStatusGateway extends TypertRemoteService {
         }
         break
       }
-      return this.idleSnapshot()
+      // The session is not among the live agents (closed, or the registry
+      // does not expose it to this context). Fall through to the default
+      // workspace routing instead of reporting a blank snapshot: the view
+      // should keep showing the engine it can actually reach, and a status
+      // read is also what warms a cold engine into its first build.
     }
 
     const workspace = service.currentWorkspace()
@@ -312,40 +316,42 @@ export function apply(ctx: Context, config: Config): void {
   // Model-visible readiness: one guidance line in every system prompt tells
   // the model the index is ready (or building with a text fallback), so
   // structural queries actually route to codegraph_search instead of grep.
-  // The snapshot refreshes on a slow cadence and on demand below; the section
-  // text provider itself stays synchronous.
-  let guidance = ''
-  const refreshGuidance = async (): Promise<void> => {
+  // Guidance is PER-WORKSPACE: the section provider reads the agent's own
+  // session cwd and serves that workspace's cached status, so a session in a
+  // second project sees ITS index state, not the most recently touched one.
+  // The cache refreshes on a slow cadence and on demand; a miss falls back to
+  // the not-built guidance and triggers a refresh for the next assembly.
+  const guidanceCache = new Map<string, string>()
+  const defaultGuidance = 'CodeGraph index status unknown; codegraph_search falls back to text search until the first build finishes.'
+  const refreshGuidanceFor = async (workspace: string): Promise<void> => {
     const current = ctx.get('codeGraph') as CodeGraphService | undefined
     if (current === undefined) return
-    let workspace = current.currentWorkspace()
-    if (workspace === null) {
-      const agents = ctx.get('agents') as
-        | { list(): Array<{ session: { header: { cwd?: string } } }> }
-        | undefined
-      workspace = agents?.list()
-        .find(agent => typeof agent.session.header.cwd === 'string' && agent.session.header.cwd !== '')
-        ?.session.header.cwd ?? null
-    }
-    if (workspace === null) {
-      guidance = ''
-      return
-    }
     try {
-      guidance = renderIndexGuidance(await current.status(workspace), workspace)
+      guidanceCache.set(workspace, renderIndexGuidance(await current.status(workspace), workspace))
     } catch {
-      guidance = ''
+      guidanceCache.delete(workspace)
     }
   }
-  void refreshGuidance()
+  void refreshGuidanceFor(service.currentWorkspace() ?? '')
   ctx.effect(() => {
-    const id = setInterval(() => { void refreshGuidance() }, 30_000)
+    const id = setInterval(() => {
+      const workspace = service.currentWorkspace()
+      if (workspace !== null) void refreshGuidanceFor(workspace)
+    }, 30_000)
     return () => { clearInterval(id) }
   }, 'tool-codegraph: index guidance refresh')
   ctx.systemPrompt.section({
     name: 'codegraph:index',
     order: 150,
-    text: () => guidance,
+    text: (context) => {
+      const agent = (context as { agent?: { session: { header: { cwd?: string } } } }).agent
+      const cwd = agent?.session.header.cwd
+      if (typeof cwd !== 'string' || cwd === '') return ''
+      const cached = guidanceCache.get(cwd)
+      if (cached !== undefined) return cached
+      void refreshGuidanceFor(cwd)
+      return defaultGuidance
+    },
   })
 
   ctx.tools.register(defineTool({
@@ -490,7 +496,7 @@ export function apply(ctx: Context, config: Config): void {
       const service = ctx.get('codeGraph') as CodeGraphService | undefined
       if (service === undefined) throw new Error('codegraph service unavailable')
       const status = await service.status(workspace)
-      void refreshGuidance()
+      void refreshGuidanceFor(workspace)
       return { status: { ...status } }
     },
   }))
