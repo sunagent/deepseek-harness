@@ -5,9 +5,11 @@ export const NS = 'skill'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
-  'row.running': '正在加载 skill',
-  'row.failed': 'skill 加载失败',
-  'row.stopped': 'skill 加载已中止',
+  'row.title': '技能',
+  'row.inspect': '检查',
+  'row.running': '正在加载技能',
+  'row.failed': '技能加载失败',
+  'row.stopped': '技能加载已中止',
   'row.instructions': '说明',
   'menu.userOnly': '仅用户',
 } satisfies Record<string, string>
@@ -17,6 +19,8 @@ export type SkillKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'row.title': 'Skill',
+  'row.inspect': 'Inspect',
   'row.running': 'Loading skill',
   'row.failed': 'Skill load failed',
   'row.stopped': 'Skill load stopped',

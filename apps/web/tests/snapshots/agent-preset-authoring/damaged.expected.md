@@ -10,20 +10,20 @@
     - button "插件":
       - img
       - text: 插件
-    - button "Agent 预设":
+    - button "智能体预设":
       - img
-      - text: Agent 预设
+      - text: 智能体预设
   - button "打开配置文件"
   - button "关闭":
     - img
     - text: 关闭
-  - heading "Agent 预设" [level=2]
-  - paragraph: 预设即一个会话的 Agent 所运行的插件组装 —— 它的工具、提示词与能力。复制一份既有预设改成自己的，或用「创造模式」让 Agent 帮你创建。
+  - heading "智能体预设" [level=2]
+  - paragraph: 预设即一个会话的智能体所运行的插件组装 —— 它的工具、提示词与能力。复制一份既有预设改成自己的，或用「创造模式」让智能体帮你创建。
   - heading "内置" [level=3]
   - list:
     - listitem:
       - 'button "当前使用: 标准模式" [disabled] [pressed]':
-        - text: 标准模式 内置 当前使用 功能完整的编码 Agent，支持文件编辑、Shell、文件与网页检索、Skills、计划、目标、子代理和工作流。
+        - text: 标准模式 内置 当前使用 功能完整的编码智能体，支持文件编辑、Shell、文件与网页检索、技能、计划、目标、子代理和工作流。
         - code: standard
       - 'button "查看: 标准模式"':
         - img
@@ -43,7 +43,7 @@
         - text: 复制
     - listitem:
       - 'button "设为默认: 极简模式"':
-        - text: 极简模式 内置 仅提供持久 bash 与 str_replace_editor 的双工具编码 Agent。
+        - text: 极简模式 内置 仅提供持久 bash 与 str_replace_editor 的双工具编码智能体。
         - code: minimal
       - 'button "查看: 极简模式"':
         - img
@@ -53,7 +53,7 @@
         - text: 复制
     - listitem:
       - 'button "设为默认: 创造模式"':
-        - text: 创造模式 内置 用于创建自定义 Agent preset：具备标准模式的全部能力，并提供运行时检查、插件实验和 preset 创作指导。
+        - text: 创造模式 内置 用于创建自定义智能体预设：具备标准模式的全部能力，并提供运行时检查、插件实验和预设创作指导。
         - code: cordis
       - 'button "查看: 创造模式"':
         - img

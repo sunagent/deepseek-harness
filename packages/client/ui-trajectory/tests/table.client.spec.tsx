@@ -3,7 +3,9 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { LocaleKeysOf } from '@deepseek-ai/dsh-client-ui-slots'
 import { TrajectoryTable } from '../src/client/TrajectoryTable.tsx'
+import { zh, type TrajectoryKey } from '../src/client/locales.ts'
 import type { TrajectoryTurnModel } from '../src/client/layout.ts'
 
 afterEach(() => {
@@ -62,6 +64,7 @@ const FOLD_PROPS = {
   onToggleTurn: () => {},
   collapsedAssistants: new Set<string>(),
   onToggleAssistant: () => {},
+  t: (key: LocaleKeysOf<'trajectory'>) => zh[key as TrajectoryKey] ?? key,
 }
 
 describe('TrajectoryTable', () => {
@@ -84,13 +87,13 @@ describe('TrajectoryTable', () => {
 
     render(<TrajectoryTable turns={turns} {...FOLD_PROPS} />)
 
-    expect(screen.getByText('(tool call only)')).toBeTruthy()
+    expect(screen.getByText('（仅工具调用）')).toBeTruthy()
   })
 
   it('shows assistant timing facts after keyboard selection', () => {
     render(<TrajectoryTable turns={TURNS} {...FOLD_PROPS} />)
     fireEvent.keyDown(screen.getByRole('row', { name: /ASSISTANT/ }), { key: 'Enter' })
-    fireEvent.click(screen.getByRole('button', { name: 'Request Timing' }))
+    fireEvent.click(screen.getByRole('button', { name: '请求计时' }))
 
     expect(screen.getByText('500 ms')).toBeTruthy()
     expect(screen.getByText('1.00 s')).toBeTruthy()
@@ -122,11 +125,11 @@ describe('TrajectoryTable', () => {
     render(<TrajectoryTable turns={TURNS} {...FOLD_PROPS} />)
     fireEvent.click(screen.getByRole('row', { name: /ASSISTANT/ }))
 
-    expect(screen.getByText('Tokens')).toBeTruthy()
+    expect(screen.getByText('Token')).toBeTruthy()
     expect(screen.getByText('20 tok')).toBeTruthy()
-    expect(screen.getByText('Reasoning')).toBeTruthy()
+    expect(screen.getByText('推理')).toBeTruthy()
     expect(screen.getByText('5 tok')).toBeTruthy()
-    expect(screen.getByText('Content')).toBeTruthy()
+    expect(screen.getByText('内容')).toBeTruthy()
     expect(screen.getByText('15 tok')).toBeTruthy()
   })
 
@@ -137,7 +140,7 @@ describe('TrajectoryTable', () => {
     const panel = screen.getByRole('tabpanel')
     expect(panel.querySelectorAll('[data-summary-scroll-region]').length).toBeGreaterThan(1)
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Preview' }))
+    fireEvent.click(screen.getByRole('tab', { name: '预览' }))
     expect(panel.querySelector('[data-summary-scroll-region]')).toBeNull()
   })
 
@@ -159,12 +162,12 @@ describe('TrajectoryTable', () => {
     render(<TrajectoryTable turns={turns} {...FOLD_PROPS} />)
 
     fireEvent.click(screen.getByRole('row', { name: /ASSISTANT/ }))
-    const toggle = screen.getByRole('button', { name: 'Thinking' })
+    const toggle = screen.getByRole('button', { name: '思考' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText(thinking)).toBeNull()
 
     fireEvent.click(toggle)
-    expect(screen.getByRole('button', { name: 'Thinking' })).toBe(toggle)
+    expect(screen.getByRole('button', { name: '思考' })).toBe(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(toggle.parentElement?.textContent?.length).toBeGreaterThan(thinking.length)
   })
@@ -210,14 +213,14 @@ describe('TrajectoryTable', () => {
     fireEvent.click(row)
 
     expect(row.getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('complementary', { name: 'Event details' })).toBeTruthy()
+    expect(screen.getByRole('complementary', { name: '事件详情' })).toBeTruthy()
 
     const tablePane = screen.getByRole('table').parentElement
     expect(tablePane).not.toBeNull()
     fireEvent.click(tablePane as HTMLElement)
 
     expect(row.getAttribute('aria-selected')).toBe('false')
-    expect(screen.queryByRole('complementary', { name: 'Event details' })).toBeNull()
+    expect(screen.queryByRole('complementary', { name: '事件详情' })).toBeNull()
     expect(onClearSelection).toHaveBeenCalledOnce()
   })
 
@@ -416,7 +419,7 @@ describe('TrajectoryTable', () => {
     fireEvent.scroll(tablePane)
 
     await waitFor(() => { expect(onLoadOlder).toHaveBeenCalledOnce() })
-    expect(screen.getByRole('status').textContent).toContain('Loading earlier history…')
+    expect(screen.getByRole('status').textContent).toContain('正在加载更早的历史…')
     resolveOlder?.(true)
     await waitFor(() => {
       expect(screen.getByRole('status').textContent).toBe('')
@@ -459,7 +462,7 @@ describe('TrajectoryTable', () => {
     )
 
     const table = screen.getByRole('table')
-    const loadButton = screen.getByRole('button', { name: 'Load earlier history' })
+    const loadButton = screen.getByRole('button', { name: '加载更早的历史' })
     const loadRow = table.querySelector('tbody > tr:first-child')
     expect(loadRow?.contains(loadButton)).toBe(true)
     expect(loadRow?.getAttribute('aria-rowindex')).toBe('1')
@@ -471,18 +474,18 @@ describe('TrajectoryTable', () => {
     fireEvent.click(loadButton)
     expect(onLoadOlder).toHaveBeenCalledOnce()
     expect(loadButton.hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('status').textContent).toBe('Loading earlier history…')
+    expect(screen.getByRole('status').textContent).toBe('正在加载更早的历史…')
 
     resolveOlder?.(false)
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Load earlier history' })
+      expect(screen.getByRole('button', { name: '加载更早的历史' })
         .hasAttribute('disabled')).toBe(false)
     })
 
     view.rerender(
       <TrajectoryTable turns={TURNS} {...FOLD_PROPS} />,
     )
-    expect(screen.queryByRole('button', { name: 'Load earlier history' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '加载更早的历史' })).toBeNull()
     expect(table.getAttribute('aria-rowcount')).toBe('3')
   })
 
@@ -497,9 +500,9 @@ describe('TrajectoryTable', () => {
       />,
     )
 
-    expect(screen.getByRole('button', { name: 'Loading earlier history…' })
+    expect(screen.getByRole('button', { name: '正在加载更早的历史…' })
       .hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('status').textContent).toBe('Loading earlier history…')
+    expect(screen.getByRole('status').textContent).toBe('正在加载更早的历史…')
   })
 
   it('covers the ledger while the initial tail is loading', () => {
@@ -507,7 +510,7 @@ describe('TrajectoryTable', () => {
       <TrajectoryTable turns={TURNS} {...FOLD_PROPS} historyLoading />,
     )
 
-    expect(screen.getByRole('status').textContent).toContain('Loading trajectory…')
+    expect(screen.getByRole('status').textContent).toContain('正在加载轨迹…')
     expect(screen.getByRole('table').getAttribute('data-scroll-ready')).toBeNull()
 
     view.rerender(<TrajectoryTable turns={TURNS} {...FOLD_PROPS} />)
@@ -672,11 +675,11 @@ describe('TrajectoryTable', () => {
     expect(view.container.querySelector('tr[data-kind="tool"][data-error="true"]')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('row', { name: /TOOL, bash \{"command":"pwd"\}/ }))
-    expect(screen.getByText('Pending')).toBeTruthy()
+    expect(screen.getByText('等待中')).toBeTruthy()
     fireEvent.click(screen.getByRole('row', { name: /TOOL, bash \{"command":"false"\}/ }))
-    expect(screen.getByText('Failed')).toBeTruthy()
-    expect(screen.getByText('Failed').className).toContain('error')
-    fireEvent.click(screen.getByRole('tab', { name: 'Result' }))
+    expect(screen.getByText('失败')).toBeTruthy()
+    expect(screen.getByText('失败').className).toContain('error')
+    fireEvent.click(screen.getByRole('tab', { name: '结果' }))
     const errorResult = screen.getByText('ToolError: non_zero_exit')
     expect(errorResult.closest('[class*="errorPayload"]')).toBeTruthy()
   })
@@ -807,9 +810,9 @@ describe('TrajectoryTable', () => {
 
     render(<TrajectoryTable turns={turns} {...FOLD_PROPS} />)
     fireEvent.click(screen.getByRole('row', { name: /TOOL/ }))
-    fireEvent.click(screen.getByRole('tab', { name: 'Result' }))
+    fireEvent.click(screen.getByRole('tab', { name: '结果' }))
 
-    expect(screen.getByRole('tree', { name: 'Result JSON' })).toBeTruthy()
+    expect(screen.getByRole('tree', { name: '结果 JSON' })).toBeTruthy()
     expect(screen.getByText('value:')).toBeTruthy()
   })
 
@@ -823,7 +826,7 @@ describe('TrajectoryTable', () => {
     )
     expect(screen.queryByRole('columnheader')).toBeNull()
     expect(screen.getByRole('row', { name: /ASSISTANT/ })).toBeTruthy()
-    expect(screen.getByRole('row', { name: /Collapsed turn summary/ })).toBeTruthy()
+    expect(screen.getByRole('row', { name: /已折叠轮次摘要/ })).toBeTruthy()
   })
 
   const CALL_TURNS: readonly TrajectoryTurnModel[] = [{
@@ -853,7 +856,7 @@ describe('TrajectoryTable', () => {
     )
 
     expect(screen.getByRole('row', { name: /TOOL/ }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByRole('complementary', { name: 'Event details' })).toBeTruthy()
+    expect(screen.getByRole('complementary', { name: '事件详情' })).toBeTruthy()
     expect(onInspectApplied).toHaveBeenCalledOnce()
   })
 

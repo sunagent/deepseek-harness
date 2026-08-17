@@ -39,6 +39,7 @@ import * as ToolSubagentReport from '@deepseek-ai/dsh-tool-subagent-report'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as SkillFileSystem from '@deepseek-ai/dsh-skill-filesystem'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
+import * as CodegraphPlugin from '@deepseek-ai/dsh-codegraph'
 import * as ToolAskUser from '@deepseek-ai/dsh-tool-ask-user'
 import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
 import * as ToolPwsh from '@deepseek-ai/dsh-tool-pwsh'
@@ -182,6 +183,20 @@ export interface ToolPackage {
  * guard proves it is exhaustive against the on-disk glob.
  */
 const TOOL_PACKAGES: ToolPackage[] = [
+  {
+    pkg: '@deepseek-ai/dsh-codegraph',
+    dir: 'codegraph',
+    source: 'packages/codegraph/codegraph/src/index.ts',
+    requires: ['ctx.tools', 'the codeGraph bridge service'],
+    writes: ['tool/call', 'tool/result'],
+    async mount(ctx) {
+      // Schema harvest only: the tool registers with placeholder bridge
+      // paths and never spawns a Python child during cataloguing.
+      await ctx.plugin(CodegraphPlugin, { pythonPath: 'placeholder', sourcePath: 'placeholder' })
+    },
+    note:
+      'codegraph_search is the model-facing consumer of the codeGraph bridge over the DeerFlow codegraph_rag engine (a deployment-provided Python venv and source checkout). Symbol queries hit definitions exactly; natural-language queries mix graph+BM25 (+local embeddings when configured); relation phrases ("callers of `symbol`", "who calls `symbol`", "what does `symbol` call", "callees of `symbol`") route to the call graph instead of keyword search.',
+  },
   {
     pkg: '@deepseek-ai/dsh-tool-ask-user',
     dir: 'tool-ask-user',

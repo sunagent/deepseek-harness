@@ -17,6 +17,7 @@
 
 | 工具包 | 模型可见名称 | 依赖 | 写入／影响 | 随产品发布的别名 | 部署说明 |
 | --- | --- | --- | --- | --- | --- |
+| `@deepseek-ai/dsh-codegraph` | `codegraph_search` | `ctx.tools`、`the codeGraph bridge service` | `tool/call`、`tool/result` | - | codegraph_search 是 codeGraph 桥面向模型的消费方，桥底层是 DeerFlow codegraph_rag 引擎（部署提供的 Python venv 与源码检出）。符号查询精确命中定义；自然语言查询混合图+BM25（配置时加入本地嵌入）；关系短语（"callers of `symbol`"、"who calls `symbol`"、"what does `symbol` call"、"callees of `symbol`"）直达调用图而非关键词搜索。 |
 | `@deepseek-ai/dsh-tool-ask-user` | `ask_user_question` | `ctx.tools`、`ctx.userQuestions` | `tool/call`、`tool/result after a UI/provider answers the question` | - | ask_user_question 会暂停工具调用，直到当前 UI 提供方返回人类答案。 |
 | `@deepseek-ai/dsh-tools` | `run_code` | `ctx.tools`、`ctx.codeRuntime (execution time)`、`ctx.systemPrompt` | `tool/call`、`one tool/code-dispatch-start + tool/code-dispatch pair per bridged sub-call`、`tool/result` | - | 在 `mode: code`／`mode: both` 下，它由工具注册表所有，作为可过滤能力层之外的保留传输机制（参见 Code Mode Agent Note）。在 `code` 下，它是注册表对协议格式（wire format）的唯一贡献；其他可见能力在使用已加载运行时语言生成的 SDK 章节中声明。程序通过 binding 调用这些能力，调用按照原生并发约定调度：启动顺序和策略遵循提交顺序，并发安全的函数体最多重叠执行 `maxParallelSubCalls` 个。调用会重新进入完整且受守卫保护的工具流水线，并将每个嵌套执行关联到此外层结果。 |
 | `@deepseek-ai/dsh-plan-mode` | `exit_plan_mode` | `ctx.tools`、`ctx.systemPrompt`、`ctx.userQuestions (execution time, opportunistic)` | `tool/call`、`plan/mode inactive on an approved review`、`tool/result` | - | 规划未激活时，exit_plan_mode 仍保留在面向模型的 schema 中，这样状态转换不会在规划策略变更之外额外造成工具目录变动。其执行路径会拒绝规划模式之外的调用；在规划模式下，它通过用户交互 seam 提交计划（批准／根据反馈继续规划），批准后会在步骤边界记录规划模式已停用。 |
@@ -41,6 +42,41 @@
 | `@deepseek-ai/dsh-tool-todo` | `todo_write` | `ctx.tools`、`owning Agent session` | `tool/call`、`todo/write`、`tool/result` | - | todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为检查清单。`allowParallelInProgress` 是没有默认值的必填项，因此本目录明确选择 `true`，对应描述允许同时存在多个 `in_progress` 项。选择 `false` 的部署会获得同一工具，但描述会要求只能有 1 个活动任务。 |
 | `@deepseek-ai/dsh-tool-workflow` | `workflow` | `ctx.tools`、`ctx.workflowEngine`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents the script children)` | `tool/call`、`tool/result` | - | - |
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
+
+<a id="deepseek-aidsh-codegraph"></a>
+
+## `@deepseek-ai/dsh-codegraph`
+
+### `codegraph_search`
+
+按符号、自然语言或调用图关系检索当前工作区代码库。结合符号／调用图结构与 BM25 文本检索（配置时加入本地嵌入）。用于定位函数／类定义，或回答普通 grep 无法语义化回答的"哪里是执行 X 的代码"类问题。返回排序命中：文件路径、行号、符号、签名与代码片段。关系查询：要查找谁调用某函数，请精确询问 "callers of `symbol`" 或 "who calls `symbol`"（返回实际调用方而非定义）。要查找某函数调用什么，请询问 "what does `symbol` call" 或 "callees of `symbol`"。修改函数前，始终先查询其调用方，避免破坏调用点。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Symbol name, natural-language description, code fragment, or a relation phrase like \"callers of `symbol`\" / \"who calls `symbol`\" / \"what does `symbol` call\"."
+    },
+    "topK": {
+      "type": "number",
+      "description": "Maximum hits to return (default 10, max 50)."
+    },
+    "activeFile": {
+      "type": "string",
+      "description": "Relative path of the file currently being edited, to bias results toward it."
+    }
+  },
+  "required": [
+    "query"
+  ]
+}
+```
+
+来源：[`packages/codegraph/codegraph/src/index.ts`](../packages/codegraph/codegraph/src/index.ts)
+
+codegraph_search 是 codeGraph 桥面向模型的消费方，桥底层是 DeerFlow codegraph_rag 引擎（部署提供的 Python venv 与源码检出）。符号查询精确命中定义；自然语言查询混合图+BM25（配置时加入本地嵌入）；关系短语（"callers of `symbol`"、"who calls `symbol`"、"what does `symbol` call"、"callees of `symbol`"）直达调用图而非关键词搜索。
 
 <a id="deepseek-aidsh-tool-ask-user"></a>
 

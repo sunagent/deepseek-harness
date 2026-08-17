@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../codegraph/codegraph"
+    },
+    {
       "path": "../locale"
     },
     {
@@ -25,6 +28,9 @@
     },
     {
       "path": "../ui-settings"
+    },
+    {
+      "path": "../ui-conversation"
     },
     {
       "path": "../../api/remotes/tsconfig.client.json"

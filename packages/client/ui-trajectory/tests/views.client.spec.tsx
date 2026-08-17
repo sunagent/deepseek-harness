@@ -48,6 +48,7 @@ const SID = 's1' as SessionId
 const sessionSnapshots = new WeakMap<SlotRegistry, SnapshotStore<ConversationSnapshot>>()
 const tConversation: ConversationSessionHeaderProps['t'] =
   key => (conversationZh as Record<string, string>)[key] ?? key
+const tZh = (key: LocaleKeysOf<'trajectory'>): string => zh[key as TrajectoryKey] ?? key
 
 afterEach(cleanup)
 // The chat store persists under its declared key; clear so one case's active
@@ -248,7 +249,7 @@ function mount(slots: SlotRegistry, nodes: ConversationSnapshot['nodes'] = NODES
           loadOlder: trajectory.loadOlder,
           setActualDuration: trajectory.setActualDuration,
           useDuration: bindSnapshotSelector(trajectory.hooks.duration),
-          t: (key: TrajectoryKey) => zh[key],
+          t: (key: LocaleKeysOf<'trajectory'>) => zh[key as TrajectoryKey] ?? key,
         }
       })()
       : injected
@@ -369,11 +370,11 @@ describe('tab switching in ConversationRoot', () => {
     expect(view.container.querySelectorAll('tr[data-turn-start="true"]')).toHaveLength(2)
     expect(screen.queryByRole('columnheader')).toBeNull()
     expect(screen.getByRole('toolbar', { name: '轨迹工具栏' })).toBeTruthy()
-    expect(screen.getByRole('region', { name: 'Trajectory timeline' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: '轨迹时间线' })).toBeTruthy()
     expect(view.container.querySelector('[data-conversation-composer-overlay]')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse turns' }))
+    fireEvent.click(screen.getByRole('button', { name: '折叠轮次' }))
     expect(view.container.querySelector('[data-collapsed-summary="turn"]')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Expand turns' }))
+    fireEvent.click(screen.getByRole('button', { name: '展开轮次' }))
     expect(screen.getByRole('row', { name: /USER/ })).toBeTruthy()
     expect(screen.queryByTestId('chat-body')).toBeNull()
     expect(b.loadOlder).not.toHaveBeenCalled()
@@ -398,13 +399,13 @@ describe('tab switching in ConversationRoot', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Trajectory' }))
 
     fireEvent.keyDown(screen.getByRole('row', { name: /TOOL/ }), { key: 'Enter' })
-    expect(screen.getByRole('complementary', { name: 'Event details' })).toBeTruthy()
+    expect(screen.getByRole('complementary', { name: '事件详情' })).toBeTruthy()
     expect(screen.getByText('Turn 1 · Step 1')).toBeTruthy()
-    expect(screen.getByText('Completed')).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Result' })).toBeTruthy()
+    expect(screen.getByText('已完成')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '结果' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close details' }))
-    expect(screen.queryByRole('complementary', { name: 'Event details' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '关闭详情' }))
+    expect(screen.queryByRole('complementary', { name: '事件详情' })).toBeNull()
   })
 
   it('labels a standalone compaction as between-turn work in the ledger and inspector', async () => {
@@ -434,11 +435,11 @@ describe('tab switching in ConversationRoot', () => {
     const view = mount(b.slots, nodes)
     fireEvent.click(screen.getByRole('tab', { name: 'Trajectory' }))
 
-    expect(screen.getByText('Between turns')).toBeTruthy()
+    expect(screen.getByText('轮次之间')).toBeTruthy()
     expect(view.container.textContent).not.toContain('Turn null')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Request #2 · Compaction' }))
-    expect(screen.getByText('Compaction · Between turns')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Request #2 · 压缩' }))
+    expect(screen.getByText('压缩 · 轮次之间')).toBeTruthy()
     expect(view.container.textContent).not.toContain('Turn null')
   })
 
@@ -486,31 +487,31 @@ describe('tab switching in ConversationRoot', () => {
     mount(b.slots, nodes)
     fireEvent.click(screen.getByRole('tab', { name: 'Trajectory' }))
 
-    const firstRequest = screen.getByRole('button', { name: 'Request #2 · Compaction' })
-    const secondRequest = screen.getByRole('button', { name: 'Request #4 · Compaction' })
+    const firstRequest = screen.getByRole('button', { name: 'Request #2 · 压缩' })
+    const secondRequest = screen.getByRole('button', { name: 'Request #4 · 压缩' })
     const firstSection = firstRequest.closest('tr')?.querySelector('span')
     const secondSection = secondRequest.closest('tr')?.querySelector('span')
-    expect(firstSection?.textContent).toBe('Between turns')
-    expect(secondSection?.textContent).toBe('Between turns')
+    expect(firstSection?.textContent).toBe('轮次之间')
+    expect(secondSection?.textContent).toBe('轮次之间')
 
     fireEvent.click(firstRequest)
     expect(firstSection?.className).toMatch(/turnLabelActive/)
     expect(secondSection?.className).not.toMatch(/turnLabelActive/)
     expect(screen.getByText('Request #2')).toBeTruthy()
-    expect(screen.getByText('Compaction · Between turns')).toBeTruthy()
+    expect(screen.getByText('压缩 · 轮次之间')).toBeTruthy()
 
     fireEvent.click(secondRequest)
     expect(firstSection?.className).not.toMatch(/turnLabelActive/)
     expect(secondSection?.className).toMatch(/turnLabelActive/)
     expect(screen.getByText('Request #4')).toBeTruthy()
-    expect(screen.getByText('Compaction · Between turns')).toBeTruthy()
+    expect(screen.getByText('压缩 · 轮次之间')).toBeTruthy()
   })
 
   it('dragging the overview focuses overlapping records without filtering the ledger', async () => {
     const b = await bench()
     mount(b.slots)
     fireEvent.click(screen.getByRole('tab', { name: 'Trajectory' }))
-    const plot = screen.getByLabelText('Timeline overview; drag horizontally to focus events')
+    const plot = screen.getByLabelText('时间线概览；水平拖动以聚焦事件')
     vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue({
       x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 72, width: 100, height: 72,
       toJSON: () => ({}),
@@ -542,7 +543,7 @@ describe('tab switching in ConversationRoot', () => {
     const b = await bench()
     const view = mount(b.slots)
     fireEvent.click(screen.getByRole('tab', { name: 'Trajectory' }))
-    const plot = screen.getByLabelText('Timeline overview; drag horizontally to focus events')
+    const plot = screen.getByLabelText('时间线概览；水平拖动以聚焦事件')
     vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue({
       x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 72, width: 100, height: 72,
       toJSON: () => ({}),
@@ -573,7 +574,7 @@ describe('tab switching in ConversationRoot', () => {
     )
     expect(selectedRow?.getAttribute('aria-selected')).toBe('true')
     expect(view.container.querySelector('tr[data-timeline-focus]')).toBeNull()
-    expect(screen.getByRole('complementary', { name: 'Event details' })).toBeTruthy()
+    expect(screen.getByRole('complementary', { name: '事件详情' })).toBeTruthy()
   })
 
   it('empty window keeps the toolbar and reports no timing data', async () => {
@@ -581,12 +582,12 @@ describe('tab switching in ConversationRoot', () => {
     mount(b.slots)
     fireEvent.click(screen.getByRole('tab', { name: 'Trajectory' }))
     expect(screen.getByRole('toolbar', { name: '轨迹工具栏' })).toBeTruthy()
-    expect(screen.getByText('No timing data')).toBeTruthy()
+    expect(screen.getByText('无计时数据')).toBeTruthy()
     expect(screen.getByRole<HTMLButtonElement>('button', {
-      name: 'Collapse turns',
+      name: '折叠轮次',
     }).disabled).toBe(false)
     expect(screen.getByRole<HTMLButtonElement>('button', {
-      name: 'Collapse calls',
+      name: '折叠调用',
     }).disabled).toBe(false)
     expect(screen.queryByRole('row')).toBeNull()
     expect(screen.queryByText(/turns ·/)).toBeNull()
@@ -647,6 +648,7 @@ describe('timeline projection', () => {
           mode="duration"
           range={null}
           onRangeChange={vi.fn()}
+          t={tZh}
         />,
       )
       const span = view.container.querySelector<HTMLElement>(
@@ -661,9 +663,9 @@ describe('timeline projection', () => {
       expect(view.container.querySelector('[role="tooltip"]')).toBeNull()
       act(() => { vi.advanceTimersByTime(1) })
       const tooltip = view.container.querySelector<HTMLElement>('[role="tooltip"]')
-      expect(tooltip?.textContent).toContain('Total 2,000 ms')
+      expect(tooltip?.textContent).toContain('总计 2,000 ms')
       expect(tooltip?.textContent).toContain('TTFT 500 ms')
-      expect(tooltip?.textContent).toContain('Decoding 1,500 ms')
+      expect(tooltip?.textContent).toContain('解码 1,500 ms')
     } finally {
       vi.useRealTimers()
     }
@@ -679,22 +681,23 @@ describe('timeline projection', () => {
         hasEarlierRecords
         onLoadEarlier={onLoadEarlier}
         onRangeChange={vi.fn()}
+        t={tZh}
       />,
     )
 
-    const boundary = screen.getByLabelText('Load earlier history')
+    const boundary = screen.getByLabelText('加载更早的历史')
     expect(boundary.getAttribute('data-earlier-history')).not.toBeNull()
-    const plot = screen.getByLabelText('Timeline overview; drag horizontally to focus events')
+    const plot = screen.getByLabelText('时间线概览；水平拖动以聚焦事件')
     fireEvent.pointerMove(plot, { clientX: 50, pointerId: 1 })
     expect(view.container.querySelector('[data-timeline-hover-line]')).toBeTruthy()
     fireEvent.pointerEnter(boundary)
     expect(view.container.querySelector('[data-timeline-hover-line]')).toBeNull()
     fireEvent.focus(boundary)
     expect(screen.getByRole('tooltip').textContent)
-      .toContain('Click to load earlier history')
+      .toContain('点击加载更早的历史')
     fireEvent.click(boundary)
     expect(onLoadEarlier).toHaveBeenCalledOnce()
-    expect(screen.getByLabelText('Loading earlier history')).toBeTruthy()
+    expect(screen.getByLabelText('正在加载更早的历史…')).toBeTruthy()
 
     view.rerender(
       <TrajectoryTimeline
@@ -702,10 +705,11 @@ describe('timeline projection', () => {
         mode="sequence"
         range={null}
         onRangeChange={vi.fn()}
+        t={tZh}
       />,
     )
-    expect(screen.queryByLabelText('Load earlier history')).toBeNull()
-    expect(screen.queryByLabelText('Loading earlier history')).toBeNull()
+    expect(screen.queryByLabelText('加载更早的历史')).toBeNull()
+    expect(screen.queryByLabelText('正在加载更早的历史…')).toBeNull()
   })
 
   it('cancels native scrolling across the timeline while zooming', () => {
@@ -715,16 +719,17 @@ describe('timeline projection', () => {
         mode="sequence"
         range={null}
         onRangeChange={vi.fn()}
+        t={tZh}
       />,
     )
-    const plot = screen.getByLabelText('Timeline overview; drag horizontally to focus events')
+    const plot = screen.getByLabelText('时间线概览；水平拖动以聚焦事件')
     vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue({
       x: 44, y: 0, left: 44, top: 0, right: 144, bottom: 50, width: 100, height: 50,
       toJSON: () => ({}),
     })
 
     expect(fireEvent.wheel(plot, { clientX: 94, deltaY: -100 })).toBe(false)
-    expect(fireEvent.wheel(screen.getByText('Input'), {
+    expect(fireEvent.wheel(screen.getByText('输入'), {
       clientX: 20,
       deltaY: -100,
     })).toBe(false)
@@ -737,6 +742,7 @@ describe('timeline projection', () => {
         mode="sequence"
         range={null}
         onRangeChange={vi.fn()}
+        t={tZh}
       />,
     )
     const span = view.container.querySelector<HTMLElement>('[data-timeline-span]')
@@ -764,6 +770,7 @@ describe('timeline projection', () => {
         mode="sequence"
         range={null}
         onRangeChange={vi.fn()}
+        t={tZh}
       />,
     )
 
@@ -782,16 +789,17 @@ describe('timeline projection', () => {
         range={{ start: 2, end: 4 }}
         hasEarlierRecords
         onRangeChange={onRangeChange}
+        t={tZh}
       />,
     )
-    const plot = screen.getByLabelText('Timeline overview; drag horizontally to focus events')
-    expect(screen.getByLabelText('Load earlier history')).toBeTruthy()
+    const plot = screen.getByLabelText('时间线概览；水平拖动以聚焦事件')
+    expect(screen.getByLabelText('加载更早的历史')).toBeTruthy()
     vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue({
       x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 72, width: 100, height: 72,
       toJSON: () => ({}),
     })
     fireEvent.wheel(plot, { clientX: 50, deltaY: -1_000 })
-    expect(screen.queryByLabelText('Load earlier history')).toBeNull()
+    expect(screen.queryByLabelText('加载更早的历史')).toBeNull()
     const domain = view.container.querySelector<HTMLElement>('[data-timeline-domain]')
     const domainWidth = domain?.style.getPropertyValue('--trajectory-domain-width')
     expect(domainWidth).not.toBe('100%')
@@ -813,9 +821,10 @@ describe('timeline projection', () => {
         mode="sequence"
         range={{ start: 2, end: 4 }}
         onRangeChange={onRangeChange}
+        t={tZh}
       />,
     )
-    const plot = screen.getByLabelText('Timeline overview; drag horizontally to focus events')
+    const plot = screen.getByLabelText('时间线概览；水平拖动以聚焦事件')
 
     fireEvent.pointerDown(plot, { button: 2, clientX: 50, pointerId: 1 })
     expect(fireEvent.contextMenu(plot)).toBe(false)
@@ -832,9 +841,10 @@ describe('timeline projection', () => {
         mode="sequence"
         range={{ start: 2, end: 4 }}
         onRangeChange={onRangeChange}
+        t={tZh}
       />,
     )
-    const plot = screen.getByLabelText('Timeline overview; drag horizontally to focus events')
+    const plot = screen.getByLabelText('时间线概览；水平拖动以聚焦事件')
     vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue({
       x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 72, width: 100, height: 72,
       toJSON: () => ({}),
@@ -862,9 +872,10 @@ describe('timeline projection', () => {
         mode="sequence"
         range={null}
         onRangeChange={onRangeChange}
+        t={tZh}
       />,
     )
-    const plot = screen.getByLabelText('Timeline overview; drag horizontally to focus events')
+    const plot = screen.getByLabelText('时间线概览；水平拖动以聚焦事件')
     vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue({
       x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 72, width: 100, height: 72,
       toJSON: () => ({}),
@@ -878,6 +889,7 @@ describe('timeline projection', () => {
         range={null}
         selectedIndex={1}
         onRangeChange={onRangeChange}
+        t={tZh}
       />,
     )
     await vi.waitFor(() => {
@@ -894,6 +906,7 @@ describe('timeline projection', () => {
         range={null}
         selectedIndex={8}
         onRangeChange={onRangeChange}
+        t={tZh}
       />,
     )
     await vi.waitFor(() => {
@@ -912,9 +925,10 @@ describe('timeline projection', () => {
         mode="sequence"
         range={null}
         onRangeChange={onRangeChange}
+        t={tZh}
       />,
     )
-    const plot = screen.getByLabelText('Timeline overview; drag horizontally to focus events')
+    const plot = screen.getByLabelText('时间线概览；水平拖动以聚焦事件')
     vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue({
       x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 72, width: 100, height: 72,
       toJSON: () => ({}),
@@ -988,6 +1002,7 @@ describe('timeline projection', () => {
         mode="sequence"
         range={null}
         onRangeChange={() => {}}
+        t={tZh}
       />,
     )
 
@@ -1148,7 +1163,7 @@ describe('TrajectoryView state', () => {
         setActualDuration={(value) => { firstDuration.set(value) }}
       />,
     )
-    const duration = screen.getByRole('button', { name: 'Use actual duration' })
+    const duration = screen.getByRole('button', { name: '使用实际时长' })
 
     expect(duration.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(duration)
@@ -1163,7 +1178,7 @@ describe('TrajectoryView state', () => {
         setActualDuration={(value) => { restoredDuration.set(value) }}
       />,
     )
-    expect(screen.getByRole('button', { name: 'Use actual duration' }).getAttribute('aria-pressed'))
+    expect(screen.getByRole('button', { name: '使用实际时长' }).getAttribute('aria-pressed'))
       .toBe('true')
   })
 

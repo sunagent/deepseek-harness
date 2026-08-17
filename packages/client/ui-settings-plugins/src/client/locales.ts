@@ -11,6 +11,14 @@ export type PluginsSettingsLocaleKey =
   | 'webSearchTitle' | 'webSearchDescription'
   | 'webSearchApiKey' | 'webSearchApiKeyHint' | 'webSearchApiKeySet' | 'webSearchApiKeyUnset'
   | 'webSearchBaseUrl' | 'webSearchBaseUrlHint' | 'webSearchMaxUses' | 'webSearchMaxUsesHint'
+  | 'codeGraphTitle' | 'codeGraphDescription' | 'codeGraphIndexing' | 'codeGraphReady'
+  | 'codeGraphError' | 'codeGraphLoading' | 'codeGraphUnavailable' | 'codeGraphProgress'
+  | 'codeGraphFiles' | 'codeGraphChunks' | 'codeGraphSymbols' | 'codeGraphIdle' | 'codeGraphFailed'
+  | 'view.index' | 'codeGraphCalls' | 'codeGraphLastBuilt' | 'codeGraphIndexDir' | 'codeGraphWorkspace'
+  | 'codeGraphPhaseDiscover' | 'codeGraphPhaseParse' | 'codeGraphPhaseEmbed' | 'codeGraphPhaseDone'
+  | 'codeGraphVectors' | 'codeGraphEngine' | 'codeGraphEngineRunning' | 'codeGraphEngineDown'
+  | 'codeGraphEmbedding' | 'codeGraphEmbeddingOff' | 'codeGraphReindexCount' | 'codeGraphNotBuilt'
+  | 'codeGraphServingWorkspace' | 'codeGraphSessionWorkspace'
 
 /** English copy. */
 export const en: Record<PluginsSettingsLocaleKey, string> = {
@@ -51,6 +59,38 @@ export const en: Record<PluginsSettingsLocaleKey, string> = {
   webSearchBaseUrlHint: 'Leave blank to use the provider default.',
   webSearchMaxUses: 'Max searches per request',
   webSearchMaxUsesHint: 'How many times one request may search before it must answer.',
+  codeGraphTitle: 'CodeGraph index',
+  codeGraphDescription: 'Semantic code search index for the current workspace.',
+  codeGraphIndexing: 'Indexing',
+  codeGraphReady: 'Ready',
+  codeGraphError: 'Error',
+  codeGraphLoading: 'Reading index status…',
+  codeGraphUnavailable: 'The CodeGraph bridge is unavailable.',
+  codeGraphProgress: 'Indexing',
+  codeGraphFiles: 'Files',
+  codeGraphChunks: 'Chunks',
+  codeGraphSymbols: 'Symbols',
+  codeGraphIdle: 'No index yet; the first search builds it automatically.',
+  codeGraphFailed: 'The last index build failed.',
+  'view.index': 'Index',
+  codeGraphCalls: 'Calls',
+  codeGraphLastBuilt: 'Last built',
+  codeGraphIndexDir: 'Index directory',
+  codeGraphWorkspace: 'Workspace',
+  codeGraphPhaseDiscover: 'Scanning files',
+  codeGraphPhaseParse: 'Parsing code',
+  codeGraphPhaseEmbed: 'Generating vectors',
+  codeGraphPhaseDone: 'Done',
+  codeGraphVectors: 'Vectors',
+  codeGraphEngine: 'Engine',
+  codeGraphEngineRunning: 'Running',
+  codeGraphEngineDown: 'Unavailable',
+  codeGraphEmbedding: 'Embedding',
+  codeGraphEmbeddingOff: 'Off (graph + BM25 only)',
+  codeGraphReindexCount: 'Incremental rebuilds',
+  codeGraphNotBuilt: 'Not built',
+  codeGraphServingWorkspace: 'Index serves',
+  codeGraphSessionWorkspace: 'this session',
 }
 
 /** Simplified Chinese copy. */
@@ -73,18 +113,18 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   saveFailed: '本部署没有接受这些值，已保留供你修改。',
   invalidNumber: '请填数字；留空表示使用默认值。',
   bashTitle: '终端',
-  bashDescription: '限制 agent 运行的每一条命令。',
+  bashDescription: '限制智能体运行的每一条命令。',
   bashTimeoutMs: '命令超时（毫秒）',
   bashTimeoutMsHint: '单条命令允许运行多久，超时即终止。',
   bashMaxOutputBytes: '单流输出上限（字节）',
   bashMaxOutputBytesHint: '超出部分会转存到临时文件，而不是被丢弃。',
-  agentLoopTitle: 'Agent 循环',
-  agentLoopDescription: 'Agent 如何派发工具调用。',
+  agentLoopTitle: '智能体循环',
+  agentLoopDescription: '智能体如何派发工具调用。',
   agentLoopMaxParallel: '并行工具调用数',
   agentLoopMaxParallelHint: '同一步内最多同时运行多少个可并行的调用。',
   webSearchTitle: '网页搜索',
   webSearchDescription: 'DeepSeek 搜索提供方。',
-  webSearchApiKey: 'API Key',
+  webSearchApiKey: 'API 密钥',
   webSearchApiKeyHint: '不写入设置文件。留空表示保持当前密钥。',
   webSearchApiKeySet: '已配置密钥。',
   webSearchApiKeyUnset: '未配置密钥；配置之前搜索不可用。',
@@ -92,4 +132,36 @@ export const zh: Record<PluginsSettingsLocaleKey, string> = {
   webSearchBaseUrlHint: '留空则使用提供方默认地址。',
   webSearchMaxUses: '单次请求最多搜索次数',
   webSearchMaxUsesHint: '一次请求在必须作答前最多可以搜索多少次。',
+  codeGraphTitle: 'CodeGraph 索引',
+  codeGraphDescription: '当前工作区的语义代码搜索索引。',
+  codeGraphIndexing: '索引中',
+  codeGraphReady: '就绪',
+  codeGraphError: '出错',
+  codeGraphLoading: '正在读取索引状态…',
+  codeGraphUnavailable: 'CodeGraph 桥接服务不可用。',
+  codeGraphProgress: '索引进度',
+  codeGraphFiles: '文件',
+  codeGraphChunks: '分块',
+  codeGraphSymbols: '符号',
+  codeGraphIdle: '尚未建立索引；首次搜索会自动构建。',
+  codeGraphFailed: '最近一次索引构建失败。',
+  'view.index': '索引',
+  codeGraphCalls: '调用',
+  codeGraphLastBuilt: '上次构建',
+  codeGraphIndexDir: '索引目录',
+  codeGraphWorkspace: '工作区',
+  codeGraphPhaseDiscover: '扫描文件',
+  codeGraphPhaseParse: '解析代码',
+  codeGraphPhaseEmbed: '生成向量',
+  codeGraphPhaseDone: '完成',
+  codeGraphVectors: '向量',
+  codeGraphEngine: '引擎',
+  codeGraphEngineRunning: '运行中',
+  codeGraphEngineDown: '不可用',
+  codeGraphEmbedding: '向量化',
+  codeGraphEmbeddingOff: '未启用(仅图 + BM25)',
+  codeGraphReindexCount: '本次增量重建',
+  codeGraphNotBuilt: '未建',
+  codeGraphServingWorkspace: '索引服务于',
+  codeGraphSessionWorkspace: '本会话',
 }

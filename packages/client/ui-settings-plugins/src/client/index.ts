@@ -20,7 +20,12 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import { resolveSlotLabel } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: the ctx.remote Context merge and the forwarded-event key face.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+// Type-only: the conversation SlotMap merge (the session-header utilities
+// entry the codegraph chip registers into). Cross-plugin collaboration goes
+// through the slot system, never a value import (client bundle purity gate).
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { AgentLoopCard } from './AgentLoopCard.tsx'
+import { CodeGraphIndexView } from './CodeGraphIndexView.tsx'
 import { BashCard } from './BashCard.tsx'
 import { ConfigurablePluginsTab } from './ConfigurablePluginsTab.tsx'
 import type { ConfigurablePluginsTabInjected } from './ConfigurablePluginsTab.tsx'
@@ -30,6 +35,8 @@ import { WebSearchCard } from './WebSearchCard.tsx'
 import { AGENT_LOOP_NS, AgentLoopCardController } from './agent-loop-card-controller.ts'
 import { SHELL_NS, BashCardController } from './bash-card-controller.ts'
 import { WEB_SEARCH_NS, WebSearchCardController } from './web-search-card-controller.ts'
+import { CodeGraphCardController } from './codegraph-card-controller.ts'
+import type { CodeGraphCardFace } from './codegraph-card-controller.ts'
 import { en, zh } from './locales.ts'
 
 export type { PluginsSettingsSectionInjected, PluginsSettingsSectionProps } from './PluginsSettingsSection.tsx'
@@ -43,12 +50,13 @@ export type {
 export type { AgentLoopCardFace, AgentLoopCardState } from './agent-loop-card-controller.ts'
 export type { BashCardFace, BashCardState } from './bash-card-controller.ts'
 export type { WebSearchCardFace, WebSearchCardState } from './web-search-card-controller.ts'
+export type { CodeGraphCardFace, CodeGraphCardState } from './codegraph-card-controller.ts'
 
 /** Dictionary namespace owned by this plugin. */
 const NS = 'settings.plugins'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'connection', 'remote', 'settingsScope']
+export const inject = ['slots', 'locale', 'connection', 'remote', 'settingsScope', 'timer', 'remote.codeGraphStatus']
 
 /**
  * Mount the plugin configuration section and the cards this package ships.
@@ -62,6 +70,22 @@ export function apply(ctx: ClientContext): void {
   const bash = new BashCardController(ctx.settingsScope.bind({ namespace: SHELL_NS }))
   const agentLoop = new AgentLoopCardController(ctx.settingsScope.bind({ namespace: AGENT_LOOP_NS }))
   const webSearch = new WebSearchCardController(ctx.settingsScope.bind({ namespace: WEB_SEARCH_NS }), api)
+  const timer = ctx.get('timer') as
+    | {
+      interval(callback: () => void, delay: number): () => void
+      timeout(callback: () => void, delay: number): () => void
+    }
+    | undefined
+  if (timer === undefined) throw new Error('ui-settings-plugins: timer service is unavailable')
+  // One controller per session: each session's index view drives its own
+  // workspace (the host resolves the workspace from the session id).
+  const codeGraphControllers = new Map<string, CodeGraphCardController>()
+  ctx.effect(
+    () => () => {
+      for (const controller of codeGraphControllers.values()) controller.dispose()
+    },
+    'ui-settings-plugins: codegraph polling',
+  )
 
   // The credential a card reports is not part of any settings section, so its
   // scope publishes nothing when one is written. This is the only signal that
@@ -155,4 +179,31 @@ export function apply(ctx: ClientContext): void {
       inject: () => webSearch.inject(),
     }, WebSearchCard)
   })
+
+  // The codegraph index status is a per-session readout: a dedicated view tab
+  // (beside chat/trajectory) shows the full index state for THIS session's
+  // workspace. The controller is created lazily per session and reports the
+  // session id so the host drives the right workspace.
+  ctx.slots.inject('conversation.view', () => ctx.slots.register({
+    name: 'conversation.view',
+    id: 'codegraph-index',
+    order: 20,
+    locale: NS,
+    label: () => t('view.index'),
+    inject: (sessionId: string): CodeGraphCardFace => {
+      let controller = codeGraphControllers.get(sessionId)
+      if (controller === undefined) {
+        controller = new CodeGraphCardController(
+          ctx.remote,
+          // One-shot scheduler: the controller chains its own next poll, so a
+          // repeating interval would re-register itself on every refresh and
+          // the poll rate would explode. `timeout` matches the chain contract.
+          (callback, delay) => timer.timeout(callback, delay),
+          sessionId,
+        )
+        codeGraphControllers.set(sessionId, controller)
+      }
+      return controller.inject()
+    },
+  }, CodeGraphIndexView))
 }

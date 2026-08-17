@@ -465,6 +465,30 @@ export interface Config {
 
 Source: [`packages/code-runtime/code-runtime-worker-thread/src/index.ts:25`](../packages/code-runtime/code-runtime-worker-thread/src/index.ts)
 
+<a id="deepseek-aidsh-codegraph"></a>
+
+## `@deepseek-ai/dsh-codegraph`
+
+Requires: `tools`
+
+```ts config-catalog
+/** Deployment configuration for the codegraph bridge and tool. */
+export interface Config {
+  /** Python interpreter that can import codegraph_rag (venv python path). */
+  pythonPath: string
+  /** Directory containing the codegraph_rag package, added to PYTHONPATH. */
+  sourcePath: string
+  /** Root for persisted indexes; defaults to $DSH_HOME/codegraph. */
+  indexRoot?: string
+  /** Embedding provider: 'none' (graph+BM25 only), 'local', or a Jina provider name. */
+  embeddingProvider?: string
+  /** Sentence-transformer model name for the 'local' provider. */
+  modelName?: string
+}
+```
+
+Source: [`packages/codegraph/codegraph/src/index.ts:25`](../packages/codegraph/codegraph/src/index.ts)
+
 <a id="deepseek-aidsh-compaction-basic"></a>
 
 ## `@deepseek-ai/dsh-compaction-basic`
@@ -584,6 +608,22 @@ export interface Config {
 ```
 
 Source: [`packages/e2b/e2b/src/index.ts:43`](../packages/e2b/e2b/src/index.ts)
+
+<a id="deepseek-aidsh-edit-guard"></a>
+
+## `@deepseek-ai/dsh-edit-guard`
+
+Requires: `tools`
+
+```ts config-catalog
+/** Deployment configuration for the read-before-edit guard. */
+export interface Config {
+  /** Master switch; disable to restore unconditional editing. */
+  enabled?: boolean
+}
+```
+
+Source: [`packages/fs/edit-guard/src/index.ts:19`](../packages/fs/edit-guard/src/index.ts)
 
 <a id="deepseek-aidsh-fs-local"></a>
 
@@ -2587,7 +2627,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/fs/tool-str-replace-editor/src/index.ts:497`](../packages/fs/tool-str-replace-editor/src/index.ts)
+Source: [`packages/fs/tool-str-replace-editor/src/index.ts:535`](../packages/fs/tool-str-replace-editor/src/index.ts)
 
 <a id="deepseek-aidsh-tool-subagent"></a>
 

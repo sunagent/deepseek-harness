@@ -13,9 +13,11 @@ import {
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { structuredPatch } from 'diff'
+import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   AssistantRequestConfig, ConversationPromptSnapshot,
 } from '@deepseek-ai/dsh-client-runtime/client'
+import type { NS, TrajectoryKey } from './locales.ts'
 import type {
   AssistantMetricDetail, TrajectoryCellKind, TrajectoryCellProps, TrajectorySourceBlock,
 } from './trajectory-record.ts'
@@ -170,7 +172,7 @@ type RecordState = 'complete' | 'running' | 'error'
 
 interface DetailTabItem {
   id: DetailTab
-  label: string
+  labelKey: TrajectoryKey
 }
 
 interface ParentRecords {
@@ -207,18 +209,18 @@ const TOOL_REQUEST_MAX_WIDTH = 480
 const DEFAULT_TOOL_REQUEST_SHARE = 0.36
 const DEFAULT_TOOL_REQUEST_OFFSET = 56
 const SYSTEM_PROMPT_TABS: readonly DetailTabItem[] = [
-  { id: 'system-prompt', label: 'System Prompt' },
-  { id: 'tools', label: 'Tools' },
+  { id: 'system-prompt', labelKey: 'table.systemPrompt' },
+  { id: 'tools', labelKey: 'table.tools' },
 ]
 const SYSTEM_UPDATE_TABS: readonly DetailTabItem[] = [
-  { id: 'diff', label: 'Diff' },
+  { id: 'diff', labelKey: 'table.diff' },
   ...SYSTEM_PROMPT_TABS,
 ]
 const REQUEST_TABS: readonly DetailTabItem[] = [
-  { id: 'overview', label: 'Summary' },
-  { id: 'options', label: 'Options' },
-  { id: 'usage', label: 'Usage' },
-  { id: 'timing', label: 'Timing' },
+  { id: 'overview', labelKey: 'table.summary' },
+  { id: 'options', labelKey: 'table.options' },
+  { id: 'usage', labelKey: 'table.usage' },
+  { id: 'timing', labelKey: 'table.timing' },
 ]
 
 type TrajectorySplitStyle = CSSProperties & {
@@ -262,8 +264,8 @@ function formatDurationMs(milliseconds: number): string {
   return `${(milliseconds / 1_000).toFixed(milliseconds < 10_000 ? 2 : 1)} s`
 }
 
-function formatStartedAt(timestamp: number | null): string {
-  if (timestamp === null || !Number.isFinite(timestamp)) return 'Not available'
+function formatStartedAt(timestamp: number | null, t: TranslateNS<typeof NS>): string {
+  if (timestamp === null || !Number.isFinite(timestamp)) return t('table.notAvailable')
   const date = new Date(timestamp)
   const two = (value: number) => String(value).padStart(2, '0')
   const three = (value: number) => String(value).padStart(3, '0')
@@ -281,64 +283,80 @@ function clickSelectsText(target: Node): boolean {
     && selection.getRangeAt(0).intersectsNode(target)
 }
 
-function StartedAtValue({ timestamp }: { timestamp: number | null }) {
+function StartedAtValue({
+  timestamp,
+  t,
+}: {
+  timestamp: number | null
+  t: TranslateNS<typeof NS>
+}) {
   const [showUnix, setShowUnix] = useState(false)
-  if (timestamp === null || !Number.isFinite(timestamp)) return <dd>Not available</dd>
+  if (timestamp === null || !Number.isFinite(timestamp)) return <dd>{t('table.notAvailable')}</dd>
   return (
     <dd>
       <button
         type="button"
         className={css.timestampToggle}
-        title={showUnix ? 'Show local time' : 'Show Unix timestamp'}
+        title={showUnix ? t('table.showLocalTime') : t('table.showUnixTimestamp')}
         onClick={(event) => {
           if (clickSelectsText(event.currentTarget)) return
           setShowUnix(current => !current)
         }}
       >
-        {showUnix ? (timestamp / 1_000).toFixed(3) : formatStartedAt(timestamp)}
+        {showUnix ? (timestamp / 1_000).toFixed(3) : formatStartedAt(timestamp, t)}
       </button>
     </dd>
   )
 }
 
-function totalTime(metrics: AssistantMetricDetail): string {
-  if (!metrics.timingRecorded) return 'Not recorded'
-  if (metrics.stepStartTime === null) return 'Step start unavailable'
-  if (metrics.completedTime === null) return 'Pending'
+function totalTime(metrics: AssistantMetricDetail, t: TranslateNS<typeof NS>): string {
+  if (!metrics.timingRecorded) return t('table.notRecorded')
+  if (metrics.stepStartTime === null) return t('table.stepStartUnavailable')
+  if (metrics.completedTime === null) return t('table.pending')
   return formatDurationMs(Math.max(0, metrics.completedTime - metrics.stepStartTime))
 }
 
-function ttft(metrics: AssistantMetricDetail): string {
-  if (!metrics.timingRecorded) return 'Not recorded'
-  if (metrics.stepStartTime === null) return 'Step start unavailable'
-  if (metrics.firstTokenTime === null) return 'First token unavailable'
+function ttft(metrics: AssistantMetricDetail, t: TranslateNS<typeof NS>): string {
+  if (!metrics.timingRecorded) return t('table.notRecorded')
+  if (metrics.stepStartTime === null) return t('table.stepStartUnavailable')
+  if (metrics.firstTokenTime === null) return t('table.firstTokenUnavailable')
   return formatDurationMs(Math.max(0, metrics.firstTokenTime - metrics.stepStartTime))
 }
 
-function generationTime(metrics: AssistantMetricDetail): string {
-  if (!metrics.timingRecorded || metrics.firstTokenTime === null) return 'First token unavailable'
-  if (metrics.completedTime === null) return 'Pending'
+function generationTime(metrics: AssistantMetricDetail, t: TranslateNS<typeof NS>): string {
+  if (!metrics.timingRecorded || metrics.firstTokenTime === null) {
+    return t('table.firstTokenUnavailable')
+  }
+  if (metrics.completedTime === null) return t('table.pending')
   return formatDurationMs(Math.max(0, metrics.completedTime - metrics.firstTokenTime))
 }
 
-function throughput(metrics: AssistantMetricDetail): string {
-  if (!metrics.usageProvided) return 'Usage unavailable'
-  if (metrics.outputTokens === null) return 'Output tokens unavailable'
-  if (!metrics.timingRecorded || metrics.firstTokenTime === null) return 'First token unavailable'
-  if (metrics.completedTime === null) return 'Pending'
+function throughput(metrics: AssistantMetricDetail, t: TranslateNS<typeof NS>): string {
+  if (!metrics.usageProvided) return t('table.usageUnavailable')
+  if (metrics.outputTokens === null) return t('table.outputTokensUnavailable')
+  if (!metrics.timingRecorded || metrics.firstTokenTime === null) {
+    return t('table.firstTokenUnavailable')
+  }
+  if (metrics.completedTime === null) return t('table.pending')
   const generationSeconds = (metrics.completedTime - metrics.firstTokenTime) / 1_000
-  if (generationSeconds <= 0) return 'Duration too short'
+  if (generationSeconds <= 0) return t('table.durationTooShort')
   return `${(metrics.outputTokens / generationSeconds).toFixed(1)} tok/s`
 }
 
-function AssistantTimingPanel({ metrics }: { metrics: AssistantMetricDetail }) {
+function AssistantTimingPanel({
+  metrics,
+  t,
+}: {
+  metrics: AssistantMetricDetail
+  t: TranslateNS<typeof NS>
+}) {
   return (
     <dl className={css.overview}>
-      <div><dt>Started</dt><StartedAtValue timestamp={metrics.stepStartTime} /></div>
-      <div><dt>Total duration</dt><dd>{totalTime(metrics)}</dd></div>
-      <div><dt>TTFT</dt><dd>{ttft(metrics)}</dd></div>
-      <div><dt>Generation</dt><dd>{generationTime(metrics)}</dd></div>
-      <div><dt>Throughput</dt><dd>{throughput(metrics)}</dd></div>
+      <div><dt>{t('table.started')}</dt><StartedAtValue timestamp={metrics.stepStartTime} t={t} /></div>
+      <div><dt>{t('table.totalDuration')}</dt><dd>{totalTime(metrics, t)}</dd></div>
+      <div><dt>TTFT</dt><dd>{ttft(metrics, t)}</dd></div>
+      <div><dt>{t('table.generation')}</dt><dd>{generationTime(metrics, t)}</dd></div>
+      <div><dt>{t('table.throughput')}</dt><dd>{throughput(metrics, t)}</dd></div>
     </dl>
   )
 }
@@ -387,6 +405,8 @@ export interface TrajectoryTableProps {
   inspectCallId?: string | null
   /** Acknowledge a consumed (or unresolvable) inspect request. */
   onInspectApplied?: (() => void) | undefined
+  /** Translate a trajectory dictionary key. */
+  t: TranslateNS<typeof NS>
 }
 
 /** Request-inspector fields shared by ordinary generation and compaction. */
@@ -510,8 +530,8 @@ function indexRequestBoundaries(records: readonly TableRecord[]): ReadonlyMap<st
   return boundaries
 }
 
-function sectionLabel(turn: number | null): string {
-  return turn === null ? 'Between turns' : `Turn ${turn}`
+function sectionLabel(turn: number | null, t: TranslateNS<typeof NS>): string {
+  return turn === null ? t('table.betweenTurns') : `Turn ${turn}`
 }
 
 function indexRequestNumbers(
@@ -551,7 +571,10 @@ function indexRequestBoundaryRuns(records: readonly TableRecord[]): ReadonlyMap<
   return indexes
 }
 
-function summarizeTurn(records: readonly TableRecord[]): string {
+function summarizeTurn(
+  records: readonly TableRecord[],
+  t: TranslateNS<typeof NS>,
+): string {
   const steps = new Set(
     records
       .map(record => record.group)
@@ -561,14 +584,15 @@ function summarizeTurn(records: readonly TableRecord[]): string {
     record.cell.kind === 'tool' || record.cell.kind === 'subtool',
   ).length
   return [
-    `${steps} ${steps === 1 ? 'step' : 'steps'}`,
-    `${toolCalls} tool ${toolCalls === 1 ? 'call' : 'calls'}`,
+    `${steps} ${steps === 1 ? t('table.summaryStepSingular') : t('table.summaryStepPlural')}`,
+    `${toolCalls} ${toolCalls === 1 ? t('table.summaryToolCallSingular') : t('table.summaryToolCallPlural')}`,
   ].join(' · ')
 }
 
 function collapseTurnRecords(
   records: readonly TableRecord[],
   collapsedTurns: ReadonlySet<number>,
+  t: TranslateNS<typeof NS>,
 ): TableRecord[] {
   const recordsByTurn = new Map<number, TableRecord[]>()
   for (const record of records) {
@@ -592,7 +616,7 @@ function collapseTurnRecords(
         groupStart: false,
         turnStart: false,
         turnEnd: true,
-        collapsedSummary: summarizeTurn(contentRecords.slice(1)),
+        collapsedSummary: summarizeTurn(contentRecords.slice(1), t),
         collapsedSummaryKind: 'turn',
       },
     ]
@@ -615,19 +639,23 @@ function assistantToolCalls(
   return calls
 }
 
-function summarizeAssistantTools(records: readonly TableRecord[]): string {
+function summarizeAssistantTools(
+  records: readonly TableRecord[],
+  t: TranslateNS<typeof NS>,
+): string {
   const names = [...new Set(records.map((record) => {
     const separator = record.cell.text.indexOf(' · ')
     return separator === -1 ? record.cell.text : record.cell.text.slice(0, separator)
   }).filter(name => name !== ''))]
   const count = records.length
-  const summary = `${count} tool ${count === 1 ? 'call' : 'calls'}`
+  const summary = `${count} ${count === 1 ? t('table.summaryToolCallSingular') : t('table.summaryToolCallPlural')}`
   return names.length > 0 ? `${summary} · ${names.join(', ')}` : summary
 }
 
 function collapseAssistantRecords(
   records: readonly TableRecord[],
   collapsedAssistants: ReadonlySet<string>,
+  t: TranslateNS<typeof NS>,
 ): TableRecord[] {
   const out: TableRecord[] = []
   for (let i = 0; i < records.length; i++) {
@@ -656,7 +684,7 @@ function collapseAssistantRecords(
       groupStart: false,
       turnStart: false,
       turnEnd: last?.turnEnd ?? false,
-      collapsedSummary: summarizeAssistantTools(calls),
+      collapsedSummary: summarizeAssistantTools(calls, t),
       collapsedSummaryKind: 'assistant',
     })
     i += calls.length
@@ -674,31 +702,37 @@ function stateOf(record: TableRecord): RecordState {
   return 'complete'
 }
 
-function statusLabel(state: RecordState): string {
-  if (state === 'error') return 'Failed'
-  if (state === 'running') return 'Pending'
-  return 'Completed'
+function statusLabel(state: RecordState, t: TranslateNS<typeof NS>): string {
+  if (state === 'error') return t('table.failed')
+  if (state === 'running') return t('table.pending')
+  return t('table.completed')
 }
 
-function TokenRows({ cell }: { cell: TrajectoryCellProps }) {
+function TokenRows({
+  cell,
+  t,
+}: {
+  cell: TrajectoryCellProps
+  t: TranslateNS<typeof NS>
+}) {
   const content = cell.output !== undefined && cell.think !== undefined
     ? Math.max(0, cell.output - cell.think)
     : undefined
   return (
     <>
       <div>
-        <dt>Tokens</dt>
+        <dt>{t('table.tokens')}</dt>
         <dd>{cell.output === undefined ? '—' : `${cell.output} tok`}</dd>
       </div>
       {cell.think !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>Reasoning</dt>
+          <dt>{t('table.reasoning')}</dt>
           <dd>{cell.think} tok</dd>
         </div>
       )}
       {content !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>Content</dt>
+          <dt>{t('table.content')}</dt>
           <dd>{content} tok</dd>
         </div>
       )}
@@ -715,8 +749,14 @@ function inputTotal(usage: TrajectoryUsage): number | undefined {
   return (usage.input ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0)
 }
 
-function UsageRows({ usage }: { usage: TrajectoryUsage | undefined }) {
-  if (usage === undefined) return <p className={css.noPayload}>Usage not reported</p>
+function UsageRows({
+  usage,
+  t,
+}: {
+  usage: TrajectoryUsage | undefined
+  t: TranslateNS<typeof NS>
+}) {
+  if (usage === undefined) return <p className={css.noPayload}>{t('table.usageNotReported')}</p>
   const totalInput = inputTotal(usage)
   const otherOutput = usage.output !== undefined && usage.reasoning !== undefined
     ? usage.output - usage.reasoning
@@ -724,38 +764,38 @@ function UsageRows({ usage }: { usage: TrajectoryUsage | undefined }) {
   return (
     <dl className={css.overview}>
       {totalInput !== undefined && (
-        <div><dt>Input</dt><dd>{totalInput} tok</dd></div>
+        <div><dt>{t('table.input')}</dt><dd>{totalInput} tok</dd></div>
       )}
       {usage.cacheRead !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>Cached</dt>
+          <dt>{t('table.cached')}</dt>
           <dd>{usage.cacheRead} tok</dd>
         </div>
       )}
       {usage.cacheWrite !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>Cache created</dt>
+          <dt>{t('table.cacheCreated')}</dt>
           <dd>{usage.cacheWrite} tok</dd>
         </div>
       )}
       {usage.input !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>Other</dt>
+          <dt>{t('table.other')}</dt>
           <dd>{usage.input} tok</dd>
         </div>
       )}
       {usage.output !== undefined && (
-        <div><dt>Output</dt><dd>{usage.output} tok</dd></div>
+        <div><dt>{t('table.output')}</dt><dd>{usage.output} tok</dd></div>
       )}
       {usage.reasoning !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>Reasoning</dt>
+          <dt>{t('table.reasoning')}</dt>
           <dd>{usage.reasoning} tok</dd>
         </div>
       )}
       {otherOutput !== undefined && (
         <div className={css.requestTokenDetail}>
-          <dt>Content</dt>
+          <dt>{t('table.content')}</dt>
           <dd>{otherOutput} tok</dd>
         </div>
       )}
@@ -766,19 +806,21 @@ function UsageRows({ usage }: { usage: TrajectoryUsage | undefined }) {
 function RequestUsagePanel({
   usage,
   cumulative,
+  t,
 }: {
   usage: TrajectoryUsage | undefined
   cumulative: TrajectoryUsage | undefined
+  t: TranslateNS<typeof NS>
 }) {
   return (
     <div className={css.usagePanel}>
       <section className={css.usageGroup}>
-        <h4 className={css.usageHeading}>This request</h4>
-        <UsageRows usage={usage} />
+        <h4 className={css.usageHeading}>{t('table.thisRequest')}</h4>
+        <UsageRows usage={usage} t={t} />
       </section>
       <section className={css.usageGroup}>
-        <h4 className={css.usageHeading}>Session cumulative</h4>
-        <UsageRows usage={cumulative} />
+        <h4 className={css.usageHeading}>{t('table.sessionCumulative')}</h4>
+        <UsageRows usage={cumulative} t={t} />
       </section>
     </div>
   )
@@ -787,55 +829,65 @@ function RequestUsagePanel({
 function RequestOptions({
   options,
   preview = false,
+  t,
 }: {
   options: AssistantRequestConfig | undefined
   preview?: boolean
+  t: TranslateNS<typeof NS>
 }) {
   if (options === undefined) {
-    return <p className={css.noPayload}>Options not recorded</p>
+    return <p className={css.noPayload}>{t('table.optionsNotRecorded')}</p>
   }
   return (
     <JsonTree
       data={options}
-      label="Request options JSON"
+      label={t('table.requestOptionsJson')}
       className={preview ? css.jsonPreview : css.jsonPayload}
     />
   )
 }
 
-function messageSourceLabel(source: unknown): string {
+function messageSourceLabel(source: unknown, t: TranslateNS<typeof NS>): string {
   if (typeof source !== 'object' || source === null || Array.isArray(source)) {
-    return 'Unknown'
+    return t('table.unknown')
   }
   const properties = source as Record<string, unknown>
   const kind = properties.kind
-  if (kind === 'user') return 'User'
+  if (kind === 'user') return t('table.user')
   if (kind === 'plugin') {
     const plugin = properties.plugin
     return typeof plugin === 'string' && plugin !== ''
-      ? `Plugin · ${plugin}`
-      : 'Plugin'
+      ? `${t('table.plugin')} · ${plugin}`
+      : t('table.plugin')
   }
   if (kind === 'goal') {
     const round = properties.round
     return typeof round === 'number' && round > 0
-      ? `Goal · Round ${round}`
-      : 'Goal'
+      ? `${t('table.goal')} · Round ${round}`
+      : t('table.goal')
   }
-  if (typeof kind !== 'string' || kind === '') return 'Unknown'
+  if (typeof kind !== 'string' || kind === '') return t('table.unknown')
   return `${kind[0]?.toUpperCase() ?? ''}${kind.slice(1)}`
 }
 
-function MessageSource({ record }: { record: TableRecord }) {
+function MessageSource({
+  record,
+  t,
+}: {
+  record: TableRecord
+  t: TranslateNS<typeof NS>
+}) {
   const source = record.cell.messageSource
-  if (source === undefined) return <p className={css.noPayload}>Source not recorded</p>
+  if (source === undefined) {
+    return <p className={css.noPayload}>{t('table.sourceNotRecorded')}</p>
+  }
   const data = typeof source === 'object' && source !== null
     ? source
     : { value: source }
   return (
     <JsonTree
       data={data}
-      label="Message source JSON"
+      label={t('table.messageSourceJson')}
       className={css.jsonPayload}
     />
   )
@@ -899,26 +951,26 @@ function detailTabs(record: TableRecord): readonly DetailTabItem[] {
   }
   if (record.cell.kind === 'compacted') {
     return [
-      { id: 'overview', label: 'Summary' },
-      { id: 'raw', label: 'Raw Output' },
+      { id: 'overview', labelKey: 'table.summary' },
+      { id: 'raw', labelKey: 'table.rawOutput' },
     ]
   }
   if (isMarkdownRecord(record)) {
     return [
-      { id: 'overview', label: 'Summary' },
-      { id: 'rendered', label: 'Preview' },
-      { id: 'raw', label: 'Raw' },
+      { id: 'overview', labelKey: 'table.summary' },
+      { id: 'rendered', labelKey: 'table.preview' },
+      { id: 'raw', labelKey: 'table.raw' },
       ...(record.cell.messageSource === undefined
         ? []
-        : [{ id: 'source', label: 'Source' } as const]),
+        : [{ id: 'source', labelKey: 'table.source' } as const]),
     ]
   }
   return [
-    { id: 'overview', label: 'Summary' },
-    ...(record.cell.inputDetail ? [{ id: 'input', label: 'Payload' } as const] : []),
-    ...(record.cell.outputDetail ? [{ id: 'output', label: 'Result' } as const] : []),
-    { id: 'schema', label: 'Schema' },
-    { id: 'timing', label: 'Timing' },
+    { id: 'overview', labelKey: 'table.summary' },
+    ...(record.cell.inputDetail ? [{ id: 'input', labelKey: 'table.payload' } as const] : []),
+    ...(record.cell.outputDetail ? [{ id: 'output', labelKey: 'table.result' } as const] : []),
+    { id: 'schema', labelKey: 'table.schema' },
+    { id: 'timing', labelKey: 'table.timing' },
   ]
 }
 
@@ -975,9 +1027,11 @@ interface RecordPresentationValue {
 function RecordPresentation({
   cell,
   children,
+  t,
 }: {
   cell: TrajectoryCellProps
   children: (value: RecordPresentationValue) => ReactNode
+  t: TranslateNS<typeof NS>
 }) {
   const displayText = useMemo(
     () => recordDisplayText(cell),
@@ -993,7 +1047,7 @@ function RecordPresentation({
   const toolCallOnly = isToolCallOnly(cell)
   const toolCallText = toolCallTextParts(cell.kind, displayText)
   const listDisplayText = toolCallOnly
-    ? '(tool call only)'
+    ? t('table.listToolCallOnly')
     : toolCallText === undefined
       ? displayText
       : [toolCallText.name, toolCallText.args].filter(Boolean).join(' ')
@@ -1010,9 +1064,12 @@ function RecordListText({
   displayText,
   toolCallOnly,
   toolCallText,
-}: Pick<RecordPresentationValue, 'displayText' | 'toolCallOnly' | 'toolCallText'>) {
+  t,
+}: Pick<RecordPresentationValue, 'displayText' | 'toolCallOnly' | 'toolCallText'> & {
+  t: TranslateNS<typeof NS>
+}) {
   if (toolCallOnly) {
-    return <span className={css.toolCallOnly}>(tool call only)</span>
+    return <span className={css.toolCallOnly}>{t('table.listToolCallOnly')}</span>
   }
   if (toolCallText === undefined) return displayText || '—'
   return (
@@ -1055,9 +1112,11 @@ function MarkdownFragment({
 function SourceBlocks({
   blocks,
   onOpenCall,
+  t,
 }: {
   blocks: readonly TrajectorySourceBlock[]
   onOpenCall: (callId: string) => void
+  t: TranslateNS<typeof NS>
 }) {
   return (
     <div className={css.sourceBlocks}>
@@ -1068,8 +1127,8 @@ function SourceBlocks({
               <button
                 type="button"
                 className={css.sourceBlockJumpTarget}
-                aria-label={`Open Block #${index + 1} tool call summary`}
-                title="Open tool call summary"
+                aria-label={`${t('table.openToolCallSummary')}: Block #${index + 1}`}
+                title={t('table.openToolCallSummary')}
                 onClick={() => {
                   if (block.callId !== undefined) onOpenCall(block.callId)
                 }}
@@ -1088,7 +1147,7 @@ function SourceBlocks({
               </div>
             )}
           {block.imageSrc !== undefined
-            ? <PanelImage block={block} />
+            ? <PanelImage block={block} t={t} />
             : <pre className={css.sourceBlockContent}>{block.content}</pre>}
         </section>
       ))}
@@ -1099,9 +1158,11 @@ function SourceBlocks({
 function PanelImage({
   block,
   preview = false,
+  t,
 }: {
   block: TrajectorySourceBlock
   preview?: boolean
+  t: TranslateNS<typeof NS>
 }) {
   if (block.imageSrc === undefined) return null
   return (
@@ -1110,7 +1171,7 @@ function PanelImage({
       href={block.imageSrc}
       target="_blank"
       rel="noopener noreferrer"
-      title="Open image"
+      title={t('table.openImage')}
     >
       <img
         className={css.panelImage}
@@ -1124,15 +1185,17 @@ function PanelImage({
 function MessageImages({
   blocks,
   preview,
+  t,
 }: {
   blocks: readonly TrajectorySourceBlock[] | undefined
   preview: boolean
+  t: TranslateNS<typeof NS>
 }) {
   const images = blocks?.filter(block => block.imageSrc !== undefined) ?? []
   if (images.length === 0) return null
   return (
     <div className={preview ? `${css.messageImages} ${css.messageImagesPreview}` : css.messageImages}>
-      {images.map((block, index) => <PanelImage block={block} preview={preview} key={index} />)}
+      {images.map((block, index) => <PanelImage block={block} preview={preview} key={index} t={t} />)}
     </div>
   )
 }
@@ -1141,10 +1204,12 @@ function AssistantToolCalls({
   blocks,
   preview,
   onOpenCall,
+  t,
 }: {
   blocks: readonly TrajectorySourceBlock[] | undefined
   preview: boolean
   onOpenCall: (callId: string) => void
+  t: TranslateNS<typeof NS>
 }) {
   const calls = blocks?.filter(block => block.type === 'tool-call') ?? []
   if (calls.length === 0) return null
@@ -1158,7 +1223,7 @@ function AssistantToolCalls({
           <button
             type="button"
             className={css.assistantToolCallButton}
-            title="Open tool call summary"
+            title={t('table.openToolCallSummary')}
             onClick={() => {
               if (call.callId !== undefined) onOpenCall(call.callId)
             }}
@@ -1215,8 +1280,16 @@ function ToolGlyph() {
   )
 }
 
-function ToolCatalog({ tools }: { tools: ConversationPromptSnapshot['tools'] }) {
-  if (tools.length === 0) return <p className={css.noPayload}>No tools in this request</p>
+function ToolCatalog({
+  tools,
+  t,
+}: {
+  tools: ConversationPromptSnapshot['tools']
+  t: TranslateNS<typeof NS>
+}) {
+  if (tools.length === 0) {
+    return <p className={css.noPayload}>{t('table.noToolsInRequest')}</p>
+  }
   return (
     <div className={css.toolCatalog}>
       {tools.map((tool, index) => (
@@ -1233,7 +1306,7 @@ function ToolCatalog({ tools }: { tools: ConversationPromptSnapshot['tools'] }) 
             )}
             <JsonTree
               data={tool.parameters}
-              label={`${tool.name} parameters JSON`}
+              label={`${tool.name} ${t('table.parameters')} JSON`}
               className={css.toolCatalogTree}
             />
           </div>
@@ -1294,9 +1367,11 @@ function PromptDiffSection({
 function SystemPromptDiff({
   before,
   after,
+  t,
 }: {
   before: ConversationPromptSnapshot
   after: ConversationPromptSnapshot
+  t: TranslateNS<typeof NS>
 }) {
   const toolsBefore = JSON.stringify(before.tools, null, 2)
   const toolsAfter = JSON.stringify(after.tools, null, 2)
@@ -1304,14 +1379,14 @@ function SystemPromptDiff({
     <div className={css.promptDiffSections}>
       {before.system !== after.system && (
         <PromptDiffSection
-          title="System Prompt"
+          title={t('table.systemPrompt')}
           before={before.system}
           after={after.system}
         />
       )}
       {toolsBefore !== toolsAfter && (
         <PromptDiffSection
-          title="Tools"
+          title={t('table.tools')}
           before={toolsBefore}
           after={toolsAfter}
         />
@@ -1324,10 +1399,12 @@ function ToolOutputBlocks({
   blocks,
   error,
   preview,
+  t,
 }: {
   blocks: readonly TrajectorySourceBlock[]
   error: boolean
   preview: boolean
+  t: TranslateNS<typeof NS>
 }) {
   return (
     <div className={[
@@ -1338,7 +1415,7 @@ function ToolOutputBlocks({
     >
       {blocks.map((block, index) => (
         block.imageSrc !== undefined
-          ? <PanelImage block={block} preview={preview} key={index} />
+          ? <PanelImage block={block} preview={preview} key={index} t={t} />
           : block.content !== ''
             ? <pre className={css.resultBlockText} key={index}>{block.content}</pre>
             : null
@@ -1354,6 +1431,7 @@ function MarkdownRecordContent({
   thinkingExpanded,
   onThinkingExpandedChange,
   onOpenCall,
+  t,
 }: {
   record: TableRecord
   rendered: boolean
@@ -1361,9 +1439,10 @@ function MarkdownRecordContent({
   thinkingExpanded: boolean
   onThinkingExpandedChange: (expanded: boolean) => void
   onOpenCall: (callId: string) => void
+  t: TranslateNS<typeof NS>
 }) {
   if (!rendered && record.cell.sourceBlocks && record.cell.sourceBlocks.length > 0) {
-    return <SourceBlocks blocks={record.cell.sourceBlocks} onOpenCall={onOpenCall} />
+    return <SourceBlocks blocks={record.cell.sourceBlocks} onOpenCall={onOpenCall} t={t} />
   }
   if (record.cell.thinkingDetail) {
     if (!rendered) {
@@ -1387,7 +1466,7 @@ function MarkdownRecordContent({
             aria-expanded={thinkingExpanded}
             onClick={() => { onThinkingExpandedChange(!thinkingExpanded) }}
           >
-            Thinking
+            {t('table.thinking')}
             <IconChevronRightOutline14 className={css.thinkingChevron} size={12} />
           </button>
           {thinkingExpanded && (
@@ -1411,10 +1490,12 @@ function MarkdownRecordContent({
           blocks={record.cell.sourceBlocks}
           preview={preview}
           onOpenCall={onOpenCall}
+          t={t}
         />
         <MessageImages
           blocks={record.cell.sourceBlocks}
           preview={preview}
+          t={t}
         />
       </div>
     )
@@ -1425,8 +1506,8 @@ function MarkdownRecordContent({
     && record.cell.sourceBlocks?.some(block => block.type === 'tool-call') === true
   if (!source && !hasImages && !hasToolCalls) {
     const emptyLabel = isToolCallOnly(record.cell)
-      ? 'Tool call only'
-      : record.cell.text || 'No content'
+      ? t('table.toolCallOnly')
+      : record.cell.text || t('table.noContent')
     return <p className={css.noPayload}>{emptyLabel}</p>
   }
   if (!rendered || (!hasImages && !hasToolCalls)) {
@@ -1440,21 +1521,28 @@ function MarkdownRecordContent({
           blocks={record.cell.sourceBlocks}
           preview={preview}
           onOpenCall={onOpenCall}
+          t={t}
         />
       )}
-      <MessageImages blocks={record.cell.sourceBlocks} preview={preview} />
+      <MessageImages blocks={record.cell.sourceBlocks} preview={preview} t={t} />
     </div>
   )
 }
 
-function RecordTiming({ record }: { record: TableRecord }) {
+function RecordTiming({
+  record,
+  t,
+}: {
+  record: TableRecord
+  t: TranslateNS<typeof NS>
+}) {
   return record.cell.kind === 'message' && record.cell.assistantMetrics !== undefined
-    ? <AssistantTimingPanel metrics={record.cell.assistantMetrics} />
+    ? <AssistantTimingPanel metrics={record.cell.assistantMetrics} t={t} />
     : (
       <dl className={css.overview}>
-        <div><dt>Started</dt><StartedAtValue timestamp={record.cell.startedAt ?? null} /></div>
-        <div><dt>Duration</dt><dd>{formatElapsedSeconds(record.cell.timeSeconds)}</dd></div>
-        <div><dt>Timing source</dt><dd>{record.cell.timeSeconds === null ? 'Not available' : 'Session timestamps'}</dd></div>
+        <div><dt>{t('table.started')}</dt><StartedAtValue timestamp={record.cell.startedAt ?? null} t={t} /></div>
+        <div><dt>{t('table.duration')}</dt><dd>{formatElapsedSeconds(record.cell.timeSeconds)}</dd></div>
+        <div><dt>{t('table.timingSource')}</dt><dd>{record.cell.timeSeconds === null ? t('table.notAvailable') : t('table.sessionTimestamps')}</dd></div>
       </dl>
     )
 }
@@ -1463,23 +1551,25 @@ function RequestTiming({
   assistant,
   anchor,
   request,
+  t,
 }: {
   assistant: TableRecord | undefined
   anchor: TableRecord | undefined
   request: TrajectoryRequestNumber | undefined
+  t: TranslateNS<typeof NS>
 }) {
-  if (assistant !== undefined) return <RecordTiming record={assistant} />
+  if (assistant !== undefined) return <RecordTiming record={assistant} t={t} />
   if (request?.startedAt !== undefined) {
     const duration = request.completedAt === null || request.completedAt === undefined
       ? null
       : Math.max(0, (request.completedAt - request.startedAt) / 1000)
     return (
       <dl className={css.overview}>
-        <div><dt>Started</dt><StartedAtValue timestamp={request.startedAt} /></div>
-        <div><dt>Duration</dt><dd>{formatElapsedSeconds(duration)}</dd></div>
+        <div><dt>{t('table.started')}</dt><StartedAtValue timestamp={request.startedAt} t={t} /></div>
+        <div><dt>{t('table.duration')}</dt><dd>{formatElapsedSeconds(duration)}</dd></div>
         <div>
-          <dt>Timing source</dt>
-          <dd>{duration === null ? 'Session timestamps (running)' : 'Session timestamps'}</dd>
+          <dt>{t('table.timingSource')}</dt>
+          <dd>{duration === null ? t('table.sessionTimestampsRunning') : t('table.sessionTimestamps')}</dd>
         </div>
       </dl>
     )
@@ -1487,10 +1577,10 @@ function RequestTiming({
   return (
     <dl className={css.overview}>
       <div>
-        <dt>Started</dt>
-        <StartedAtValue timestamp={anchor?.cell.startedAt ?? null} />
+        <dt>{t('table.started')}</dt>
+        <StartedAtValue timestamp={anchor?.cell.startedAt ?? null} t={t} />
       </div>
-      <div><dt>Duration</dt><dd>{formatElapsedSeconds(null)}</dd></div>
+      <div><dt>{t('table.duration')}</dt><dd>{formatElapsedSeconds(null)}</dd></div>
     </dl>
   )
 }
@@ -1499,15 +1589,17 @@ function RecordPayload({
   record,
   direction,
   preview = false,
+  t,
 }: {
   record: TableRecord
   direction: 'input' | 'output'
   preview?: boolean
+  t: TranslateNS<typeof NS>
 }) {
   const value = direction === 'input' ? record.cell.inputDetail : record.cell.outputDetail
   const missing = direction === 'input'
-    ? 'No payload captured'
-    : 'No result captured'
+    ? t('table.noPayloadCaptured')
+    : t('table.noResultCaptured')
   if (!value) return <p className={css.noPayload}>{missing}</p>
   const error = direction === 'output' && record.cell.isError === true
   const payloadClass = preview ? css.jsonPreview : css.jsonPayload
@@ -1521,7 +1613,7 @@ function RecordPayload({
     return (
       <JsonTree
         data={json}
-        label="Result JSON"
+        label={t('table.resultJson')}
         className={payloadClassName}
       />
     )
@@ -1537,6 +1629,7 @@ function RecordPayload({
         blocks={record.cell.outputBlocks}
         error={error}
         preview={preview}
+        t={t}
       />
     )
   }
@@ -1562,7 +1655,7 @@ function RecordPayload({
     return (
       <JsonTree
         data={json}
-        label={`${direction === 'input' ? 'Payload' : 'Result'} JSON`}
+        label={`${direction === 'input' ? t('table.payload') : t('table.result')} JSON`}
         className={payloadClassName}
       />
     )
@@ -1583,12 +1676,14 @@ function RecordPayload({
 function RecordSchema({
   record,
   preview = false,
+  t,
 }: {
   record: TableRecord
   preview?: boolean
+  t: TranslateNS<typeof NS>
 }) {
   if (!record.cell.schemaDetail) {
-    return <p className={css.noPayload}>Schema unavailable</p>
+    return <p className={css.noPayload}>{t('table.schemaUnavailable')}</p>
   }
   const schema = parseToolSchema(record.cell.schemaDetail)
   if (schema !== undefined) {
@@ -1599,10 +1694,10 @@ function RecordSchema({
           <p className={css.schemaDescription}>{schema.description}</p>
         </header>
         <section className={css.schemaParameters}>
-          <h4 className={css.schemaParametersTitle}>Parameters</h4>
+          <h4 className={css.schemaParametersTitle}>{t('table.parameters')}</h4>
           <JsonTree
             data={schema.parameters}
-            label={`${schema.name} parameters JSON`}
+            label={`${schema.name} ${t('table.parameters')} JSON`}
             className={css.schemaTree}
           />
         </section>
@@ -1712,6 +1807,7 @@ export function TrajectoryTable({
   onToggleAssistant,
   inspectCallId = null,
   onInspectApplied,
+  t,
 }: TrajectoryTableProps) {
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null)
   const [selectedRequest, setSelectedRequest] = useState<SelectedRequest | null>(null)
@@ -1761,10 +1857,10 @@ export function TrajectoryTable({
     if (searchMatchIndexes !== null) return filterRecords(allRecords, searchMatchIndexes)
     const turnRecords = collapsedTurns.size === 0
       ? allRecords
-      : collapseTurnRecords(allRecords, collapsedTurns)
+      : collapseTurnRecords(allRecords, collapsedTurns, t)
     return collapsedAssistants.size === 0
       ? turnRecords
-      : collapseAssistantRecords(turnRecords, collapsedAssistants)
+      : collapseAssistantRecords(turnRecords, collapsedAssistants, t)
   }, [allRecords, collapsedAssistants, collapsedTurns, searchMatchIndexes])
   const projectedVirtualRows = useMemo(
     () => groupTrajectoryVirtualRows(records),
@@ -2213,7 +2309,7 @@ export function TrajectoryTable({
           <div className={css.historyLoading} role="status" aria-live="polite">
             <span className={css.historyLoadingBar}>
               <span className={css.historyLoadingSpinner} aria-hidden="true" />
-              Loading trajectory…
+              {t('table.loadingTrajectory')}
             </span>
           </div>
         )}
@@ -2239,8 +2335,8 @@ export function TrajectoryTable({
                     className={css.historyLoadButton}
                     disabled={olderBusy || onLoadOlder === undefined}
                     aria-label={olderBusy
-                      ? 'Loading earlier history…'
-                      : 'Load earlier history'}
+                      ? t('table.loadingEarlierHistory')
+                      : t('table.loadEarlierHistory')}
                     onClick={() => {
                       const pane = tablePaneRef.current
                       if (pane !== null) requestOlder(pane, false)
@@ -2250,10 +2346,10 @@ export function TrajectoryTable({
                       <span className={css.historyLoadingSpinner} aria-hidden="true" />
                     )}
                     <span aria-hidden="true">
-                      {olderBusy ? 'Loading earlier history…' : 'Load earlier history'}
+                      {olderBusy ? t('table.loadingEarlierHistory') : t('table.loadEarlierHistory')}
                     </span>
                     <span className={css.visuallyHidden} role="status" aria-live="polite">
-                      {olderBusy ? 'Loading earlier history…' : ''}
+                      {olderBusy ? t('table.loadingEarlierHistory') : ''}
                     </span>
                   </button>
                 </td>
@@ -2273,6 +2369,7 @@ export function TrajectoryTable({
               <RecordPresentation
                 key={trajectoryVirtualRecordKey(record)}
                 cell={record.cell}
+                t={t}
               >
                 {({ displayText, listDisplayText, resultText, toolCallOnly, toolCallText }) => {
                   const isCollapsedSummary = record.collapsedSummary !== undefined
@@ -2296,7 +2393,7 @@ export function TrajectoryTable({
                   }
                   const requestLabel = request === undefined
                     ? undefined
-                    : `Request #${request}${requestInfo?.purpose === 'compaction' ? ' · Compaction' : ''}`
+                    : `Request #${request}${requestInfo?.purpose === 'compaction' ? ` · ${t('table.compaction')}` : ''}`
                   const requestSelected = request !== undefined
                 && selectedRequest?.turn === record.turn
                 && selectedRequest.group === record.group
@@ -2308,10 +2405,12 @@ export function TrajectoryTable({
                       tabIndex={isRequestOnly ? -1 : 0}
                       aria-rowindex={position + 1 + historyRowOffset}
                       aria-label={isCollapsedSummary
-                        ? `Collapsed ${record.collapsedSummaryKind} summary, ${record.collapsedSummary}`
+                        ? `${t(record.collapsedSummaryKind === 'turn'
+                          ? 'table.collapsedTurnSummary'
+                          : 'table.collapsedAssistantSummary')}，${record.collapsedSummary}`
                         : isRequestOnly
-                          ? `Request ${request ?? ''}, compaction`
-                          : `${request === undefined ? '' : `Request ${request}, `}${KIND_LABEL[record.cell.kind]}, ${listDisplayText || 'no content'}`}
+                          ? `Request ${request ?? ''}, ${t('table.compaction')}`
+                          : `${request === undefined ? '' : `Request ${request}, `}${KIND_LABEL[record.cell.kind]}, ${listDisplayText || t('table.noContent')}`}
                       aria-selected={!isCollapsedSummary && !isRequestOnly && selectedIndex === record.cell.index}
                       data-kind={record.cell.kind}
                       data-trajectory-row-key={trajectoryVirtualRecordKey(record)}
@@ -2416,14 +2515,14 @@ export function TrajectoryTable({
                             className={sectionActive
                               ? `${css.turnLabel} ${css.turnLabelActive}`
                               : css.turnLabel}
-                            aria-label={sectionLabel(record.turn)}
+                            aria-label={sectionLabel(record.turn, t)}
                           >
                             {record.turn === null
-                              ? sectionLabel(record.turn)
+                              ? sectionLabel(record.turn, t)
                               : (
                                 <>
                                   <span className={css.turnLabelFull} aria-hidden="true">
-                                    {sectionLabel(record.turn)}
+                                    {sectionLabel(record.turn, t)}
                                   </span>
                                   <span className={css.turnLabelCompact} aria-hidden="true">
                                     #{record.turn}
@@ -2493,6 +2592,7 @@ export function TrajectoryTable({
                                     displayText={displayText}
                                     toolCallOnly={toolCallOnly}
                                     toolCallText={toolCallText}
+                                    t={t}
                                   />
                                 </span>
                                 {resultText !== undefined && (
@@ -2532,17 +2632,17 @@ export function TrajectoryTable({
         || (selected !== undefined && selectedState !== undefined)) && (
         <aside
           className={css.details}
-          aria-label="Event details"
+          aria-label={t('table.eventDetails')}
           style={detailsWidth === null ? undefined : { width: detailsWidth }}
         >
           <div
             className={css.detailsResizeHandle}
             role="separator"
-            aria-label="Resize event details"
+            aria-label={t('table.resizeEventDetails')}
             aria-controls="trajectory-detail-panel"
             aria-orientation="vertical"
             tabIndex={0}
-            title="Drag to resize. Double-click to reset."
+            title={t('table.resizeDragTitle')}
             onDoubleClick={() => {
               setDetailsWidth(null)
               setToolRequestOffset(null)
@@ -2622,8 +2722,8 @@ export function TrajectoryTable({
                     </span>
                     <span className={css.detailsLocation}>
                       {selectedRequestInfo?.purpose === 'compaction'
-                        ? `Compaction · ${sectionLabel(selectedRequest.turn)}`
-                        : sectionLabel(selectedRequest.turn)}
+                        ? `${t('table.compaction')} · ${sectionLabel(selectedRequest.turn, t)}`
+                        : sectionLabel(selectedRequest.turn, t)}
                     </span>
                   </>
                 )
@@ -2654,8 +2754,8 @@ export function TrajectoryTable({
                       </span>
                       <span className={css.detailsLocation}>
                         {selected.cell.kind === 'compacted'
-                          ? sectionLabel(selected.turn)
-                          : `${sectionLabel(selected.turn)} · ${selected.group}`}
+                          ? sectionLabel(selected.turn, t)
+                          : `${sectionLabel(selected.turn, t)} · ${selected.group}`}
                       </span>
                     </>
                   )}
@@ -2663,13 +2763,13 @@ export function TrajectoryTable({
             <button
               type="button"
               className={css.close}
-              aria-label="Close details"
+              aria-label={t('table.closeDetails')}
               onClick={clearInspectorSelection}
             >
               <span aria-hidden="true">×</span>
             </button>
           </div>
-          <div className={css.detailTabs} role="tablist" aria-label="Event details">
+          <div className={css.detailTabs} role="tablist" aria-label={t('table.eventDetails')}>
             {selectedTabs.map(tab => (
               <button
                 key={tab.id}
@@ -2681,7 +2781,7 @@ export function TrajectoryTable({
                 className={activeTab === tab.id ? `${css.detailTab} ${css.detailTabActive}` : css.detailTab}
                 onClick={() => { activateTab(tab.id) }}
               >
-                {tab.label}
+                {t(tab.labelKey)}
               </button>
             ))}
           </div>
@@ -2702,21 +2802,21 @@ export function TrajectoryTable({
                   data-summary-scroll-region=""
                 >
                   <div>
-                    <dt>Status</dt>
+                    <dt>{t('table.status')}</dt>
                     <dd className={selectedRequestState === 'error' ? css.error : undefined}>
-                      {statusLabel(selectedRequestState)}
+                      {statusLabel(selectedRequestState, t)}
                     </dd>
                   </div>
                   {selectedRequestInfo?.purpose === 'compaction' && (
                     <div>
-                      <dt>Purpose</dt>
-                      <dd>Compaction</dd>
+                      <dt>{t('table.purpose')}</dt>
+                      <dd>{t('table.compaction')}</dd>
                     </div>
                   )}
                   {(selectedRequestInfo?.provider
                     ?? selectedRequestInfo?.requestConfig?.provider) !== undefined && (
                     <div>
-                      <dt>Provider</dt>
+                      <dt>{t('table.provider')}</dt>
                       <dd>
                         {selectedRequestInfo?.provider
                           ?? selectedRequestInfo?.requestConfig?.provider}
@@ -2726,7 +2826,7 @@ export function TrajectoryTable({
                   {(selectedRequestInfo?.model
                     ?? selectedRequestInfo?.requestConfig?.model) !== undefined && (
                     <div>
-                      <dt>Model</dt>
+                      <dt>{t('table.model')}</dt>
                       <dd>
                         {selectedRequestInfo?.model
                           ?? selectedRequestInfo?.requestConfig?.model}
@@ -2734,41 +2834,41 @@ export function TrajectoryTable({
                     </div>
                   )}
                   <div>
-                    <dt>Tool calls</dt>
+                    <dt>{t('table.toolCalls')}</dt>
                     <dd>{selectedRequestToolCalls}</dd>
                   </div>
                   {selectedRequestSubtoolCalls > 0 && (
                     <div>
-                      <dt>Subtool calls</dt>
+                      <dt>{t('table.subtoolCalls')}</dt>
                       <dd>{selectedRequestSubtoolCalls}</dd>
                     </div>
                   )}
                   {selectedRequestInfo?.error !== undefined && (
                     <div>
-                      <dt>Error</dt>
+                      <dt>{t('table.error')}</dt>
                       <dd className={css.error}>{selectedRequestInfo.error}</dd>
                     </div>
                   )}
                   {selectedRequestInfo?.retry !== undefined && (
                     <div>
-                      <dt>Retry</dt>
+                      <dt>{t('table.retry')}</dt>
                       <dd>
-                        Scheduled {selectedRequestInfo.retry}
+                        {t('table.scheduled')} {selectedRequestInfo.retry}
                         {selectedRequestInfo.maxRetries === undefined
                           ? ''
-                          : ` of ${selectedRequestInfo.maxRetries}`}
+                          : ` ${t('table.scheduledOf')} ${selectedRequestInfo.maxRetries}`}
                       </dd>
                     </div>
                   )}
                   {selectedRequestInfo?.retryDelayMs !== undefined && (
                     <div>
-                      <dt>Retry delay</dt>
+                      <dt>{t('table.retryDelay')}</dt>
                       <dd>{formatDurationMs(selectedRequestInfo.retryDelayMs)}</dd>
                     </div>
                   )}
                   {selectedRequestResult !== undefined && (
                     <div>
-                      <dt>Result</dt>
+                      <dt>{t('table.result')}</dt>
                       <dd className={css.overviewParentLinks}>
                         <button
                           type="button"
@@ -2779,8 +2879,8 @@ export function TrajectoryTable({
                         >
                           <span>
                             {selectedRequestInfo?.purpose === 'compaction'
-                              ? 'Compacted'
-                              : 'Assistant Message'}
+                              ? t('table.compacted')
+                              : t('table.assistantMessage')}
                           </span>
                           <IconChevronRightOutline14
                             className={css.overviewHierarchyJumpIconTight}
@@ -2793,30 +2893,32 @@ export function TrajectoryTable({
                 </dl>
                 <div className={css.overviewSections}>
                   {selectedRequestOptions !== undefined && (
-                    <OverviewSection label="Options" onOpen={() => { activateTab('options') }}>
-                      <RequestOptions options={selectedRequestOptions} preview />
+                    <OverviewSection label={t('table.options')} onOpen={() => { activateTab('options') }}>
+                      <RequestOptions options={selectedRequestOptions} preview t={t} />
                     </OverviewSection>
                   )}
-                  <OverviewSection label="Usage" onOpen={() => { activateTab('usage') }}>
-                    <UsageRows usage={selectedRequestUsage} />
+                  <OverviewSection label={t('table.usage')} onOpen={() => { activateTab('usage') }}>
+                    <UsageRows usage={selectedRequestUsage} t={t} />
                   </OverviewSection>
-                  <OverviewSection label="Timing" onOpen={() => { activateTab('timing') }}>
+                  <OverviewSection label={t('table.timing')} onOpen={() => { activateTab('timing') }}>
                     <RequestTiming
                       assistant={selectedRequestAssistant}
                       anchor={selectedRequestAnchor}
                       request={selectedRequestInfo}
+                      t={t}
                     />
                   </OverviewSection>
                 </div>
               </>
             )}
             {selectedRequest !== null && activeTab === 'options' && (
-              <RequestOptions options={selectedRequestOptions} />
+              <RequestOptions options={selectedRequestOptions} t={t} />
             )}
             {selectedRequest !== null && activeTab === 'usage' && (
               <RequestUsagePanel
                 usage={selectedRequestUsage}
                 cumulative={selectedRequestCumulativeUsage}
+                t={t}
               />
             )}
             {selectedRequest !== null && activeTab === 'timing' && (
@@ -2824,6 +2926,7 @@ export function TrajectoryTable({
                 assistant={selectedRequestAssistant}
                 anchor={selectedRequestAnchor}
                 request={selectedRequestInfo}
+                t={t}
               />
             )}
             {promptSelected
@@ -2832,11 +2935,12 @@ export function TrajectoryTable({
               <SystemPromptDiff
                 before={selectedPreviousPrompt}
                 after={selectedPrompt}
+                t={t}
               />
             )}
             {promptSelected && activeTab === 'system-prompt' && (
               selectedPrompt.system === ''
-                ? <p className={css.noPayload}>No system prompt in this request</p>
+                ? <p className={css.noPayload}>{t('table.noSystemPromptInRequest')}</p>
                 : (
                   <div className={`${css.markdownPayload} ${css.systemPrompt}`}>
                     <MarkdownText text={selectedPrompt.system} />
@@ -2844,7 +2948,7 @@ export function TrajectoryTable({
                 )
             )}
             {promptSelected && activeTab === 'tools' && (
-              <ToolCatalog tools={selectedPrompt.tools} />
+              <ToolCatalog tools={selectedPrompt.tools} t={t} />
             )}
             {!promptSelected
               && selected?.cell.kind === 'compacted'
@@ -2856,17 +2960,17 @@ export function TrajectoryTable({
                   data-summary-scroll-region=""
                 >
                   <div>
-                    <dt>Status</dt>
+                    <dt>{t('table.status')}</dt>
                     <dd className={selectedState === 'error' ? css.error : undefined}>
-                      {statusLabel(selectedState)}
+                      {statusLabel(selectedState, t)}
                     </dd>
                   </div>
                   <div>
-                    <dt>Duration</dt>
+                    <dt>{t('table.duration')}</dt>
                     <dd>{formatElapsedSeconds(selected.cell.timeSeconds)}</dd>
                   </div>
                   <div>
-                    <dt>Tokens</dt>
+                    <dt>{t('table.tokens')}</dt>
                     <dd>—</dd>
                   </div>
                 </dl>
@@ -2881,6 +2985,7 @@ export function TrajectoryTable({
                       thinkingExpanded={thinkingExpanded}
                       onThinkingExpandedChange={setThinkingExpanded}
                       onOpenCall={openCallSummary}
+                      t={t}
                     />
                   </div>
                 )}
@@ -2898,14 +3003,14 @@ export function TrajectoryTable({
                 >
                   {selected.cell.messageSource !== undefined && (
                     <div>
-                      <dt>Source</dt>
+                      <dt>{t('table.source')}</dt>
                       <dd className={css.overviewParentLinks}>
                         <button
                           type="button"
                           className={css.overviewHierarchyNavLink}
                           onClick={() => { activateTab('source') }}
                         >
-                          <span>{messageSourceLabel(selected.cell.messageSource)}</span>
+                          <span>{messageSourceLabel(selected.cell.messageSource, t)}</span>
                           <IconChevronRightOutline14
                             className={css.overviewHierarchyJumpIconTight}
                             size={11}
@@ -2918,8 +3023,8 @@ export function TrajectoryTable({
                     <div>
                       <dt>
                         {selectedAssistantRequestTarget !== undefined
-                          ? 'Source'
-                          : 'Hierarchy'}
+                          ? t('table.source')
+                          : t('table.hierarchy')}
                       </dt>
                       <dd className={css.overviewParentLinks}>
                         {selectedAssistantRequestTarget !== undefined && (
@@ -2943,7 +3048,7 @@ export function TrajectoryTable({
                             className={css.overviewHierarchyNavLink}
                             onClick={() => { openRecordSummary(selectedParentMessage) }}
                           >
-                            <span>Assistant Message</span>
+                            <span>{t('table.assistantMessage')}</span>
                             <IconChevronRightOutline14
                               className={css.overviewHierarchyJumpIconTight}
                               size={11}
@@ -2956,7 +3061,7 @@ export function TrajectoryTable({
                             className={css.overviewHierarchyNavLink}
                             onClick={() => { openRecordSummary(selectedParentTool) }}
                           >
-                            <span>Tool Call</span>
+                            <span>{t('table.toolCall')}</span>
                             <IconChevronRightOutline14
                               className={css.overviewHierarchyJumpIconTight}
                               size={11}
@@ -2967,17 +3072,17 @@ export function TrajectoryTable({
                     </div>
                   )}
                   <div>
-                    <dt>Status</dt>
+                    <dt>{t('table.status')}</dt>
                     <dd className={selectedState === 'error' ? css.error : undefined}>
-                      {statusLabel(selectedState)}
+                      {statusLabel(selectedState, t)}
                     </dd>
                   </div>
                   {selected.cell.kind === 'message' && (
-                    <TokenRows cell={selected.cell} />
+                    <TokenRows cell={selected.cell} t={t} />
                   )}
                   {(selected.cell.kind === 'user' || selected.cell.kind === 'context') && (
                     <div>
-                      <dt>Duration</dt>
+                      <dt>{t('table.duration')}</dt>
                       <dd>{formatElapsedSeconds(selected.cell.timeSeconds)}</dd>
                     </div>
                   )}
@@ -2986,7 +3091,7 @@ export function TrajectoryTable({
                   {isMarkdownRecord(selected)
                     ? (
                       <>
-                        <OverviewSection label="Preview" onOpen={() => { activateTab('rendered') }}>
+                        <OverviewSection label={t('table.preview')} onOpen={() => { activateTab('rendered') }}>
                           <MarkdownRecordContent
                             record={selected}
                             rendered
@@ -2994,6 +3099,7 @@ export function TrajectoryTable({
                             thinkingExpanded={thinkingExpanded}
                             onThinkingExpandedChange={setThinkingExpanded}
                             onOpenCall={openCallSummary}
+                            t={t}
                           />
                         </OverviewSection>
                       </>
@@ -3001,33 +3107,33 @@ export function TrajectoryTable({
                     : (
                       <>
                         {selected.cell.inputDetail && (
-                          <OverviewSection label="Payload" onOpen={() => { activateTab('input') }}>
-                            <RecordPayload record={selected} direction="input" preview />
+                          <OverviewSection label={t('table.payload')} onOpen={() => { activateTab('input') }}>
+                            <RecordPayload record={selected} direction="input" preview t={t} />
                           </OverviewSection>
                         )}
                         {selected.cell.outputDetail && (
-                          <OverviewSection label="Result" onOpen={() => { activateTab('output') }}>
-                            <RecordPayload record={selected} direction="output" preview />
+                          <OverviewSection label={t('table.result')} onOpen={() => { activateTab('output') }}>
+                            <RecordPayload record={selected} direction="output" preview t={t} />
                           </OverviewSection>
                         )}
-                        <OverviewSection label="Schema" onOpen={() => { activateTab('schema') }}>
-                          <RecordSchema record={selected} preview />
+                        <OverviewSection label={t('table.schema')} onOpen={() => { activateTab('schema') }}>
+                          <RecordSchema record={selected} preview t={t} />
                         </OverviewSection>
                       </>
                     )}
                   {selectedAssistantRequestTarget !== undefined && (
                     <OverviewSection
-                      label="Request Timing"
+                      label={t('table.requestTiming')}
                       onOpen={() => {
                         selectRequest(selectedAssistantRequestTarget, 'timing')
                       }}
                     >
-                      <RecordTiming record={selected} />
+                      <RecordTiming record={selected} t={t} />
                     </OverviewSection>
                   )}
                   {(selected.cell.kind === 'tool' || selected.cell.kind === 'subtool') && (
-                    <OverviewSection label="Timing" onOpen={() => { activateTab('timing') }}>
-                      <RecordTiming record={selected} />
+                    <OverviewSection label={t('table.timing')} onOpen={() => { activateTab('timing') }}>
+                      <RecordTiming record={selected} t={t} />
                     </OverviewSection>
                   )}
                 </div>
@@ -3040,6 +3146,7 @@ export function TrajectoryTable({
                 thinkingExpanded={thinkingExpanded}
                 onThinkingExpandedChange={setThinkingExpanded}
                 onOpenCall={openCallSummary}
+                t={t}
               />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'raw' && (
@@ -3049,22 +3156,23 @@ export function TrajectoryTable({
                 thinkingExpanded={thinkingExpanded}
                 onThinkingExpandedChange={setThinkingExpanded}
                 onOpenCall={openCallSummary}
+                t={t}
               />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'source' && (
-              <MessageSource record={selected} />
+              <MessageSource record={selected} t={t} />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'input' && (
-              <RecordPayload record={selected} direction="input" />
+              <RecordPayload record={selected} direction="input" t={t} />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'output' && (
-              <RecordPayload record={selected} direction="output" />
+              <RecordPayload record={selected} direction="output" t={t} />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'schema' && (
-              <RecordSchema record={selected} />
+              <RecordSchema record={selected} t={t} />
             )}
             {!promptSelected && selected !== undefined && activeTab === 'timing' && (
-              <RecordTiming record={selected} />
+              <RecordTiming record={selected} t={t} />
             )}
           </div>
         </aside>

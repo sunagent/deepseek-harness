@@ -62,6 +62,42 @@ function lineNumbersAt(content: string, offsets: readonly number[]): number[] {
   })
 }
 
+/** Distinctive identifier-ish words from a stale snippet (min length 3, deduped, snake_case parts included). */
+function semanticWords(text: string): string[] {
+  const words = new Set<string>()
+  for (const match of text.matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) {
+    const word = match[0]
+    if (word.length < 3) continue
+    words.add(word)
+    for (const part of word.split('_')) {
+      if (part.length >= 3) words.add(part)
+    }
+  }
+  return [...words]
+}
+
+/**
+ * Rank current-file lines by how many of the stale snippet's words they
+ * contain, so a "not found" edit error tells the model where the intended
+ * symbol actually lives instead of leaving it to guess.
+ */
+function closestLineHints(content: string, snippet: string, limit = 3): string {
+  const words = semanticWords(snippet)
+  if (words.length === 0) return ''
+  const scored: Array<{ line: number; count: number; text: string }> = []
+  const lines = content.split('\n')
+  lines.forEach((lineText, index) => {
+    const lower = lineText.toLocaleLowerCase()
+    const count = words.filter(word => lower.includes(word.toLocaleLowerCase())).length
+    if (count > 0) scored.push({ line: index + 1, count, text: lineText.trim() })
+  })
+  scored.sort((left, right) => right.count - left.count || left.line - right.line)
+  return scored
+    .slice(0, limit)
+    .map(hit => `L${hit.line}: ${hit.text.slice(0, 120)}`)
+    .join(' | ')
+}
+
 class MutationPolicy {
   private readonly policy: SandboxPolicyService | undefined
 
@@ -292,8 +328,10 @@ async function replaceInFile(
   const offsets = matchOffsets(before, oldValue)
   const offset = offsets[0]
   if (offset === undefined) {
+    const hints = closestLineHints(before, oldValue)
     throw new FsError(
-      `No replacement was performed, old_str \`${oldValue}\` did not appear verbatim in ${target.displayPath}.`,
+      `No replacement was performed, old_str \`${oldValue}\` did not appear verbatim in ${target.displayPath}.`
+      + (hints === '' ? '' : ` Closest current lines: ${hints}`),
       'FS_EDIT_NOT_FOUND',
     )
   }

@@ -85,8 +85,8 @@ describe('web e2e: agent-preset authoring is a host-side copy', () => {
     await page.getByRole('button', { name: '设置', exact: true }).click()
     const dialog = settingsDialog()
     await dialog.waitFor({ timeout: 10_000 })
-    await dialog.getByRole('button', { name: 'Agent 预设' }).click()
-    await dialog.getByRole('heading', { name: 'Agent 预设' }).waitFor({ timeout: 10_000 })
+    await dialog.getByRole('button', { name: '智能体预设' }).click()
+    await dialog.getByRole('heading', { name: '智能体预设' }).waitFor({ timeout: 10_000 })
     await dialog.getByText('标准模式').first().waitFor({ timeout: 10_000 })
 
     const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
@@ -95,7 +95,7 @@ describe('web e2e: agent-preset authoring is a host-side copy', () => {
     // The intro carries the guidance a create button used to imply, and the
     // shipped rows offer view/copy but never delete or a location — their
     // install is overwritten by upgrades and is not the user's to manage.
-    expect(snapshot).toContain('或用「创造模式」让 Agent 帮你创建')
+    expect(snapshot).toContain('或用「创造模式」让智能体帮你创建')
     expect(snapshot).not.toContain('新建预设')
     expect(snapshot).toContain('查看: 标准模式')
     expect(snapshot).not.toContain('删除: 标准模式')
@@ -161,7 +161,7 @@ describe('web e2e: agent-preset authoring is a host-side copy', () => {
     expect(composition).toBe(await readFile(join(SHIPPED_PRESETS, 'minimal', 'agent.cordis.yml'), 'utf8'))
     const metadata = await readFile(join(userRoot, 'my-agent', 'preset.yml'), 'utf8')
     expect(metadata).toContain('name: 我的模式')
-    expect(metadata).toContain('description: 仅提供持久 bash 与 str_replace_editor 的双工具编码 Agent。')
+    expect(metadata).toContain('description: 仅提供持久 bash 与 str_replace_editor 的双工具编码智能体。')
     expect(metadata).not.toContain('order:')
   }, 60_000)
 
@@ -195,7 +195,7 @@ describe('web e2e: agent-preset authoring is a host-side copy', () => {
     // The section reads the roster when it mounts; hop away and back.
     const dialog = settingsDialog()
     await dialog.getByRole('button', { name: '通用设置' }).click()
-    await dialog.getByRole('button', { name: 'Agent 预设' }).click()
+    await dialog.getByRole('button', { name: '智能体预设' }).click()
     await dialog.getByText('加载失败').first().waitFor({ timeout: 10_000 })
 
     const snapshot = withPresetRoot(
@@ -250,7 +250,7 @@ describe('web e2e: agent-preset authoring is a host-side copy', () => {
     await page.getByRole('button', { name: '设置', exact: true }).click()
     const dialog = settingsDialog()
     await dialog.waitFor({ timeout: 10_000 })
-    await dialog.getByRole('button', { name: 'Agent 预设' }).click()
+    await dialog.getByRole('button', { name: '智能体预设' }).click()
     await dialog.getByRole('button', { name: '用「创造模式」创作自定义预设' }).click()
 
     // Leaving settings is part of the gesture: the flow lands on the
