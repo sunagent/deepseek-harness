@@ -106,20 +106,27 @@ run('CodeGraphService over the Python bridge', () => {
   })
 
   it('reports index status: lazy init, indexing progress, then ready stats', async () => {
-    // A fresh workspace (never indexed) reports idle before any build.
+    // A fresh workspace (never indexed) starts its first build on the first
+    // status read (ambient warm-start), so it reports indexing, not idle.
     const unknown = join(SAMPLE, '..', 'status-workspace')
-    const idle = await service.status(unknown)
-    expect(idle.initialized).toBe(true)
-    expect(idle.state).toBe('idle')
-    expect(idle.stats).toBeNull()
+    const warm = await service.status(unknown)
+    expect(warm.initialized).toBe(true)
+    expect(warm.state).toBe('indexing')
+    expect(warm.stats).toBeNull()
 
-    // search before the first build raises a clear "index building" error
+    // search before the build finishes raises a clear "index building" error
     // instead of hanging or returning garbage.
     await expect(service.search(unknown, 'x')).rejects.toThrow(/index/i)
 
-    // A completed index reports ready with stats and a timestamp.
+    // The warm-started build completes on its own; poll until it is ready.
     await service.index(unknown)
-    const ready = await service.status(unknown)
+    const deadline = Date.now() + 30_000
+    let ready
+    do {
+      ready = await service.status(unknown)
+      if (ready.state === 'ready') break
+      await new Promise(resolve => setTimeout(resolve, 200))
+    } while (Date.now() < deadline)
     expect(ready.state).toBe('ready')
     expect(ready.stats).not.toBeNull()
     expect(ready.lastIndexedAt).toBeGreaterThan(0)
