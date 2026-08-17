@@ -115,6 +115,29 @@ _NL_MIDDLE_WEIGHTS = tuple(
     float(part) for part in _os.environ.get("DSH_CODEGRAPH_NL_WEIGHTS", "0.5,0.3,0.2").split(",")
 )
 
+# Self-isolation: this bridge's own source dirs (python/ and src/ under the
+# package root), excluded by absolute path prefix rather than by directory
+# name. A name-based exclusion (adding "codegraph" to the engine's
+# _IGNORE_DIRS) would wrongly exclude any user directory named "codegraph",
+# and a whole-package-root exclusion would hide the fixtures/ sample workspace
+# the integration tests index. Only the bridge's own source pollutes results:
+# its patch strings contain symbol names that would otherwise hit bridge.py
+# first (verified: sessionProjection -> bridge.py).
+import pathlib as _pathlib
+
+_PKG_ROOT = str(_pathlib.Path(__file__).resolve().parent.parent)
+_SELF_ISOLATION_DIRS = ("python", "src")
+
+
+def _is_self_excluded(abs_path: str) -> bool:
+    """Whether a path is this bridge's own source (self-isolation)."""
+    p = _os.path.normpath(abs_path)
+    for sub in _SELF_ISOLATION_DIRS:
+        root = _os.path.normpath(_os.path.join(_PKG_ROOT, sub))
+        if p == root or p.startswith(root + _os.sep):
+            return True
+    return False
+
 
 def _nl_aware_dynamic_weights(engine, query: str):
     """Three-tier fusion weights.
@@ -168,12 +191,9 @@ def _install_engine_patches() -> bool:
     try:
         import codegraph_rag.indexer as _indexer
         _indexer._IGNORE_DIRS.update({"lib", "dist", "out", "coverage", ".dist"})
-        # Self-isolation: this package's own sources sit under packages/ and
-        # would be indexed into the workspace, so queries for symbol names that
-        # appear in the bridge's patch strings hit the bridge itself first
-        # (verified in the 20-task run: sessionProjection -> bridge.py).
-        import pathlib as _pathlib
-        _indexer._IGNORE_DIRS.add(_pathlib.Path(__file__).resolve().parent.parent.name)
+        # Self-isolation (this bridge's own source dirs) is applied by absolute
+        # path prefix in _tracked_discover and _is_ignored_path, not here by
+        # directory name, so a user dir named "codegraph" is not excluded.
         # Test directories dominate early results for NL queries (verified in
         # end-to-end runs); exclude them by default, opt back in via env.
         import os as _os
@@ -295,10 +315,13 @@ def _is_ignored_path(abs_path: str) -> bool:
     """Whether a file sits under an engine-ignored directory.
 
     Mirrors the indexer's _discover_files rules (directory names in the
-    engine's _IGNORE_DIRS, including the bridge's own self-isolation patch),
-    so single-file reindexes stay consistent with full builds: a file the
-    full build would skip must not be written back by reindex.
+    engine's _IGNORE_DIRS) plus the bridge's own self-isolation (its source
+    dirs, by absolute path prefix), so single-file reindexes stay consistent
+    with full builds: a file the full build would skip must not be written
+    back by reindex.
     """
+    if _is_self_excluded(abs_path):
+        return True
     try:
         from codegraph_rag import indexer as _idx
         ignored = getattr(_idx, "_IGNORE_DIRS", None) or set()
@@ -387,6 +410,9 @@ def _install_progress_patches() -> bool:
 
         def _tracked_discover(self, root):
             files = _orig_discover(self, root)
+            # Self-isolation: drop this bridge's own source (by absolute path
+            # prefix), so its patch strings never hit bridge.py first.
+            files = [f for f in files if not _is_self_excluded(str(f))]
             progress = getattr(self, "_bridge_progress", None)
             if progress is None:
                 progress = {"phase": "idle", "files_done": 0, "files_total": 0}
