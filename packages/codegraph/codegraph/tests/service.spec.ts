@@ -73,6 +73,17 @@ run('CodeGraphService over the Python bridge', () => {
     expect(hits[0]!.filePath).toContain('beta.py')
   })
 
+  it('extracts symbols and calls from a .tsx file with top-level JSX', async () => {
+    // gamma.tsx keeps JSX in a top-level const (like a component's icon
+    // table); the plain TypeScript grammar cannot parse it, so only the
+    // JSX-capable grammar extracts the component and its call edge to
+    // toolRowModel. impact resolves the symbol and walks the call graph, so
+    // it is the direct proof the edge entered the graph.
+    const impact = await service.impact(SAMPLE, 'GammaCard')
+    expect(impact.resolved).not.toBeNull()
+    expect(impact.directCallees.items).toContain('toolRowModel')
+  })
+
   it('reindexes one file after a change', async () => {
     const before = await service.search(SAMPLE, 'newlyAddedFunction')
     expect(before.length).toBe(0)

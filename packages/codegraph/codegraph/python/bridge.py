@@ -311,6 +311,112 @@ def _install_engine_patches() -> bool:
 _ENGINE_PATCHED = _install_engine_patches()
 
 
+def _install_tsx_grammar_patch() -> bool:
+    """Parse .tsx/.jsx files with the JSX-capable tree-sitter grammar.
+
+    The engine's _get_language maps both .ts and .tsx to the plain TypeScript
+    grammar (language_typescript), which cannot parse JSX. A .tsx file whose
+    JSX sits in a top-level construct (a const of JSX values, a component's
+    return) yields a parse ERROR that swallows the declarations after it, so
+    symbol/call extraction returns empty and the file's call edges never enter
+    the graph (verified: GenericToolCard.tsx -> 0 symbols, 0 calls). This patch
+    re-parses .tsx/.jsx files with language_tsx (the only JSX-capable grammar
+    available) and reuses the engine's generic extractors, so JSX components
+    contribute their symbols and calls. The indexer binds extract_symbols /
+    extract_calls by name (from ... import), so both the symbol_extractor and
+    indexer module references are replaced.
+    """
+    try:
+        import codegraph_rag.symbol_extractor as _se
+        import codegraph_rag.indexer as _indexer
+        if not _se._TS_AVAILABLE:
+            return False
+        import tree_sitter_typescript as _tst
+        from tree_sitter import Language as _Language
+
+        _tsx_grammar = _Language(_tst.language_tsx())
+
+        def _parse_jsx(content: str):
+            source_bytes = content.encode("utf-8")
+            parser = _se.Parser()
+            parser.language = _tsx_grammar
+            return parser.parse(source_bytes), source_bytes
+
+        def _is_jsx_file(file_path: str, language: str) -> bool:
+            return language in {"typescript", "javascript"} and file_path.lower().endswith((".tsx", ".jsx"))
+
+        _orig_symbols = _se.extract_symbols
+        _orig_calls = _se.extract_calls
+
+        def _tsx_aware_symbols(file_path: str, content: str, language: str):
+            if _is_jsx_file(file_path, language):
+                tree, source_bytes = _parse_jsx(content)
+                if tree is None:
+                    return []
+                return _se._extract_generic_symbols(tree, source_bytes, file_path, language)
+            return _orig_symbols(file_path, content, language)
+
+        def _tsx_aware_calls(file_path: str, content: str, language: str, symbols):
+            if _is_jsx_file(file_path, language):
+                tree, source_bytes = _parse_jsx(content)
+                if tree is None:
+                    return []
+                return _se._extract_generic_calls(tree, source_bytes, file_path, language, symbols)
+            return _orig_calls(file_path, content, language, symbols)
+
+        # Replace both the symbol_extractor module attributes and the indexer's
+        # by-name bindings (the indexer calls them through its own namespace).
+        _se.extract_symbols = _tsx_aware_symbols
+        _se.extract_calls = _tsx_aware_calls
+        _indexer.extract_symbols = _tsx_aware_symbols
+        _indexer.extract_calls = _tsx_aware_calls
+        return True
+    except Exception as error:  # noqa: BLE001 - engine absent: keep the bridge loadable
+        print(f"[codegraph bridge] tsx grammar patch not applied: {error}", file=sys.stderr)
+        return False
+
+
+_TSGRAMMAR_PATCHED = _install_tsx_grammar_patch()
+
+
+def _install_function_like_patch() -> bool:
+    """Recognize wrapped component definitions as symbols.
+
+    The engine's _is_function_like_variable only treats a variable_declarator
+    as a symbol when its value is a direct arrow_function or function_expression.
+    A component defined as `export const X = memo(function X() {...})` (or
+    forwardRef(...)) has a call_expression value, so it is not recognized and
+    its symbol is missing from the graph. This patch extends the check to also
+    accept a call_expression whose argument is a function (the memo/forwardRef
+    wrapper pattern). It only adds recognition, never removes it.
+    """
+    try:
+        import codegraph_rag.symbol_extractor as _se
+        _orig = _se._is_function_like_variable
+
+        def _patched(node: object) -> bool:
+            if _orig(node):
+                return True
+            if node.type != "variable_declarator":
+                return False
+            value = _se._child(node, "value")
+            if value is None or value.type != "call_expression":
+                return False
+            args = _se._child(value, "arguments")
+            if args is None:
+                return False
+            return any(arg.type in {"arrow_function", "function_expression"} for arg in args.children)
+
+        _se._is_function_like_variable = _patched
+        return True
+    except Exception as error:  # noqa: BLE001 - engine absent: keep the bridge loadable
+        print(f"[codegraph bridge] function-like patch not applied: {error}", file=sys.stderr)
+        return False
+
+
+_FUNCTIONLIKE_PATCHED = _install_function_like_patch()
+
+
 def _is_ignored_path(abs_path: str) -> bool:
     """Whether a file sits under an engine-ignored directory.
 
@@ -530,6 +636,7 @@ def _install_incremental_patch() -> bool:
 
             next_snapshot = {}
             changed_files = []
+            sigs = {}
             for file_path in source_files:
                 key = str(file_path)
                 try:
@@ -537,16 +644,25 @@ def _install_incremental_patch() -> bool:
                     sig = [st.st_mtime_ns, st.st_size]
                 except OSError:
                     sig = None
-                next_snapshot[key] = sig
+                sigs[key] = sig
                 if snapshot.get(key) != sig:
                     changed_files.append(file_path)
+                else:
+                    # Unchanged since the last build: carry the signature
+                    # forward so the file is not re-parsed.
+                    next_snapshot[key] = sig
 
             for file_path in changed_files:
+                key = str(file_path)
                 try:
                     _chunks, _symbols, calls = self._index_file(file_path)
                 except Exception as error:  # noqa: BLE001 - one bad file never stops the build
                     _indexer.logger.error(f"Failed to index {file_path}: {error}")
+                    # Do NOT record the signature: a file that failed to index
+                    # is retried on the next build instead of being skipped
+                    # forever (a recorded signature would mark it unchanged).
                     continue
+                next_snapshot[key] = sigs[key]
                 abs_path = str(file_path)
                 conn.execute("DELETE FROM bridge_calls WHERE file_path = ?", (abs_path,))
                 for call in calls:
