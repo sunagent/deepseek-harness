@@ -332,6 +332,30 @@ def _is_ignored_path(abs_path: str) -> bool:
     return any(part in ignored for part in _os.path.normpath(abs_path).split(_os.sep))
 
 
+def _apply_active_file_bias(results, active_file: str):
+    """Soft-bias search results toward the active file without hard-filtering.
+
+    The engine's stock active_file routing hard-filters every channel to the
+    active file's language, which zeros out results when the query's natural
+    matches live in another language (verified: a .py active file + a query
+    whose matches are .ts returns nothing). A soft boost keeps the full
+    candidate pool and merely re-ranks it: exact-file matches get a strong
+    boost, same-directory matches a moderate one.
+    """
+    if not active_file or not results:
+        return results
+    active_norm = _os.path.normpath(active_file)
+    active_dir = _os.path.dirname(active_norm)
+    for r in results:
+        fp = _os.path.normpath(r.file_path)
+        if fp == active_norm:
+            r.score += 0.5
+        elif active_dir and _os.path.dirname(fp) == active_dir:
+            r.score += 0.2
+    results.sort(key=lambda r: r.score, reverse=True)
+    return results
+
+
 # ── shared embedding provider (one model instance per process) ──
 
 _SHARED_PROVIDER_STATE = {"key": None, "provider": None, "lock": threading.Lock()}
@@ -949,13 +973,21 @@ class Bridge:
         if method == "search":
             engine = self._resolve_engine(params)
             engine.require_ready()
+            active_file = params.get("activeFile")
+            top_k = int(params.get("topK", 10))
+            # Do NOT pass active_file to the engine: its language routing
+            # hard-filters every channel to the active file's language, which
+            # zeros out results when the query's natural matches are in another
+            # language. Request a wider pool and apply a soft bias instead.
+            pool_k = top_k * 3 if active_file else top_k
             results = engine.rag.search(
                 params["query"],
-                top_k=int(params.get("topK", 10)),
-                active_file=params.get("activeFile"),
+                top_k=pool_k,
                 language=params.get("language"),
                 allow_cross_language=bool(params.get("allowCrossLanguage", False)),
             )
+            if active_file:
+                results = _apply_active_file_bias(results, active_file)[:top_k]
             return [_to_dict(r) for r in results]
         if method == "reindex":
             engine = self._resolve_engine(params)
